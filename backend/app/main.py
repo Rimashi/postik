@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 import os
 from datetime import datetime, timezone
 import re
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from sqlalchemy import func, select, text, update
@@ -28,6 +29,7 @@ from .auth import (
 )
 from .database import engine, get_db
 from .media import router as media_router
+from .admin import router as admin_router
 from .schemas import (
     PostCreate,
     PostRead,
@@ -52,6 +54,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Постик API", version="0.2.0", lifespan=lifespan)
 app.include_router(media_router)
+app.include_router(admin_router)
 
 
 def post_output(post: models.Post) -> PostRead:
@@ -70,6 +73,7 @@ def post_output(post: models.Post) -> PostRead:
             "created_at": post.created_at,
             "published_at": post.published_at,
             "topic_ids": [t.id for t in post.topics],
+            "topic_names": [t.name for t in post.topics],
             "tag_names": [t.name for t in post.tags if not t.is_blocked],
             "views_count": post.views_count,
         }
@@ -217,6 +221,24 @@ def update_me(
         raise HTTPException(409, "Имя пользователя уже занято") from None
 
 
+@app.get("/api/v1/authors/top")
+def top_authors(db: Session = Depends(get_db)):
+    views = func.coalesce(func.sum(models.Post.views_count), 0)
+    count = func.count(models.Post.id)
+    rows = db.execute(
+        select(models.User.username, models.User.bio, count, views)
+        .join(models.Post, models.Post.author_id == models.User.id)
+        .where(models.User.is_active.is_(True), models.Post.is_hidden.is_(False))
+        .group_by(models.User.id, models.User.username, models.User.bio)
+        .order_by(views.desc(), count.desc(), models.User.id)
+        .limit(5)
+    )
+    return [
+        {"username": name, "bio": bio, "posts_count": n, "views_count": v}
+        for name, bio, n, v in rows
+    ]
+
+
 @app.get("/api/v1/users/{username}", response_model=UserRead)
 def user_profile(username: str, db: Session = Depends(get_db)):
     user = db.scalar(
@@ -237,35 +259,46 @@ def list_topics(db: Session = Depends(get_db)):
 
 
 @app.get("/api/v1/tags", response_model=list[TagRead])
-def list_tags(db: Session = Depends(get_db)):
+def list_tags(search: str = "", db: Session = Depends(get_db)):
     return db.scalars(
-        select(models.Tag).where(models.Tag.is_blocked.is_(False)).order_by(models.Tag.name)
+        select(models.Tag)
+        .where(
+            models.Tag.is_blocked.is_(False),
+            models.Tag.name.icontains(search[:100], autoescape=True),
+        )
+        .order_by(models.Tag.name)
+        .limit(200)
     ).all()
 
 
 @app.get("/api/v1/posts/count")
 def count_posts(db: Session = Depends(get_db)):
-    return {"count": db.scalar(select(func.count(models.Post.id)))}
+    return {
+        "count": db.scalar(
+            select(func.count(models.Post.id)).where(models.Post.is_hidden.is_(False))
+        )
+    }
 
 
 @app.get("/api/v1/posts", response_model=list[PostRead])
 def list_posts(
-    limit: int = 20, offset: int = 0, author: str | None = None, db: Session = Depends(get_db)
+    limit: int = 20,
+    offset: int = 0,
+    author: str | None = None,
+    sort: Literal["new", "popular"] = "new",
+    db: Session = Depends(get_db),
 ):
     if not 1 <= limit <= 100 or offset < 0:
         raise HTTPException(422, "Неверные параметры пагинации")
-    stmt = select(models.Post)
+    stmt = select(models.Post).where(models.Post.is_hidden.is_(False))
     if author:
         stmt = stmt.join(models.User, models.Post.author_id == models.User.id).where(
             models.User.username == author.lower()
         )
-    posts = db.scalars(
-        with_relations(
-            stmt.order_by(models.Post.published_at.desc(), models.Post.id.desc())
-            .limit(limit)
-            .offset(offset)
-        )
-    ).all()
+    order = [models.Post.published_at.desc(), models.Post.id.desc()]
+    if sort == "popular":
+        order.insert(0, models.Post.views_count.desc())
+    posts = db.scalars(with_relations(stmt.order_by(*order).limit(limit).offset(offset))).all()
     return [post_output(p) for p in posts]
 
 
@@ -273,7 +306,11 @@ def list_posts(
 def get_post(post_id: int, db: Session = Depends(get_db)):
     if post_id <= 0:
         raise HTTPException(404, "Публикация не найдена")
-    post = db.scalar(with_relations(select(models.Post).where(models.Post.id == post_id)))
+    post = db.scalar(
+        with_relations(
+            select(models.Post).where(models.Post.id == post_id, models.Post.is_hidden.is_(False))
+        )
+    )
     if not post:
         raise HTTPException(404, "Публикация не найдена")
     # Новая функция лабораторной: атомарно увеличиваем просмотры (миграция 0003).
@@ -290,12 +327,19 @@ def get_post(post_id: int, db: Session = Depends(get_db)):
 
 @app.get("/api/v1/posts/{post_id}/continuations", response_model=list[PostRead])
 def continuations(post_id: int, db: Session = Depends(get_db)):
-    if db.get(models.Post, post_id) is None:
+    if (
+        db.scalar(
+            select(models.Post.id).where(
+                models.Post.id == post_id, models.Post.is_hidden.is_(False)
+            )
+        )
+        is None
+    ):
         raise HTTPException(404, "Исходная публикация не найдена")
     posts = db.scalars(
         with_relations(
             select(models.Post)
-            .where(models.Post.parent_id == post_id)
+            .where(models.Post.parent_id == post_id, models.Post.is_hidden.is_(False))
             .order_by(models.Post.published_at.desc())
         )
     ).all()
@@ -307,7 +351,15 @@ def create_post(
     data: PostCreate, user: models.User = Depends(require_write), db: Session = Depends(get_db)
 ):
     topics = checked_topics(db, data.topic_ids)
-    if data.parent_id is not None and db.get(models.Post, data.parent_id) is None:
+    if (
+        data.parent_id is not None
+        and db.scalar(
+            select(models.Post.id).where(
+                models.Post.id == data.parent_id, models.Post.is_hidden.is_(False)
+            )
+        )
+        is None
+    ):
         raise HTTPException(400, "Исходная публикация не найдена")
     try:
         tags = checked_tags(db, data.tag_names, user)
@@ -341,7 +393,11 @@ def patch_post(
     user: models.User = Depends(require_write),
     db: Session = Depends(get_db),
 ):
-    post = db.scalar(with_relations(select(models.Post).where(models.Post.id == post_id)))
+    post = db.scalar(
+        with_relations(
+            select(models.Post).where(models.Post.id == post_id, models.Post.is_hidden.is_(False))
+        )
+    )
     if post is None:
         raise HTTPException(404, "Публикация не найдена")
     if post.author_id != user.id:

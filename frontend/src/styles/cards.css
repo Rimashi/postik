@@ -187,3 +187,7 @@
 .end-note small {
   display:block
 }
+
+/* A text-only card should not reserve the height of a cover. */
+.post-card.no-cover {min-height:0;align-self:start}
+.no-cover .card-foot {margin-top:12px}
