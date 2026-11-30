@@ -44,6 +44,8 @@ services:
       timeout: 4s
       retries: 5
       start_period: 20s
+    volumes:
+      - uploads_data:/app/uploads
     read_only: true
     tmpfs: ['/tmp:rw,noexec,nosuid,size=16m']
     cap_drop: [ALL]
@@ -80,3 +82,4 @@ networks:
     external: true
 volumes:
   pg_data: {}
+  uploads_data: {}

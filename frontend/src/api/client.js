@@ -5,13 +5,13 @@ const readCookie = key => document.cookie.split('; ').find(pair => pair.startsWi
 export class ApiError extends Error {
     constructor(message, status, body) { super(message); this.name = 'ApiError'; this.status = status; this.body = body; }
 }
-export async function request(path, { method = 'GET', body, headers = {}, signal } = {}) {
+export async function request(path, { method = 'GET', body, rawBody, headers = {}, signal } = {}) {
     const response = await fetch(`${apiBase}${path}`, {
         method, credentials: 'include', signal,
         headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
             ...(['POST','PATCH','PUT','DELETE'].includes(method.toUpperCase())
                 ? { 'X-CSRF-Token': decodeURIComponent(readCookie('postik_csrf')) } : {}), ...headers },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(rawBody !== undefined ? { body: rawBody } : body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (response.status === 204)
         return null;

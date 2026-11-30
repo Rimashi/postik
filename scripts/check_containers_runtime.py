@@ -105,12 +105,30 @@ def main():
     assert sql("SELECT count(*) FROM topics WHERE slug='container-volume-check'") == "1"
     cmd("up", "-d", "--wait", "api", "web")
     assert check_url("http://127.0.0.1:8088/api/health")
+    # Проверяем запись в media-volume от UID приложения, не ослабляя read_only.
+    cmd(
+        "exec",
+        "-T",
+        "api",
+        "python",
+        "-c",
+        "from pathlib import Path; Path('/app/uploads/.ci-persistence').write_text('media-ok')",
+    )
     # После повторной сборки/обновления образа пересоздаём приложение, не том БД.
     cmd("build", "api")
     cmd("up", "-d", "--force-recreate", "--wait", "api")
     assert sql("SELECT count(*) FROM topics WHERE slug='container-volume-check'") == "1"
     assert check_url("http://127.0.0.1:8088/api/health")
-    print("OK: non-root, HTTP health, SIGTERM, recreation, rebuilt image and persisted record")
+    cmd(
+        "exec",
+        "-T",
+        "api",
+        "python",
+        "-c",
+        "from pathlib import Path; p=Path('/app/uploads/.ci-persistence'); "
+        "assert p.read_text()=='media-ok'; p.unlink()",
+    )
+    print("OK: non-root, HTTP health, SIGTERM, recreation, rebuilt image, DB and media persistence")
 
 
 if __name__ == "__main__":

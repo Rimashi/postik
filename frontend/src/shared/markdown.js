@@ -1,5 +1,5 @@
 import { esc } from './html.js';
-export const safeUrl = value => { const v = String(value || '').trim(); return /^(https?:\/\/|mailto:|\/assets\/|data:image\/(png|jpeg|webp);base64,)/i.test(v) ? v : '#'; };
+export const safeUrl = value => { const v = String(value || '').trim(); return /^(https?:\/\/|mailto:|\/assets\/|\/api\/v1\/uploads\/[a-f0-9]{32}\.webp$|data:image\/(png|jpeg|webp);base64,)/i.test(v) ? v : '#'; };
 function inline(v) { let t = esc(v); t = t.replace(/`([^`]+)`/g, '<code>$1</code>'); t = t.replace(/!\[([^\]]*)\]\(([^\s)]+)\)/g, (_, alt, url) => `<img src="${esc(safeUrl(url))}" alt="${alt}" loading="lazy">`); t = t.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, (_, label, url) => `<a href="${esc(safeUrl(url))}" target="_blank" rel="noopener noreferrer">${label}</a>`); t = t.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\*([^*\n]+)\*/g, '<em>$1</em>'); return t; }
 export function markdownToHtml(markdown) { const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n'); let html = '', list = false, code = false, buffer = []; const flush = () => { if (buffer.length) {
     html += `<p>${buffer.map(inline).join('<br>')}</p>`;

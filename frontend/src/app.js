@@ -1,4 +1,6 @@
 import { getPost as apiGetPost } from './api/posts.js';
+import { uploadImage } from './api/media.js';
+let mediaPending = false;
 import { login as apiLogin, register as apiRegister, logout as apiLogout } from './api/auth.js';
 import { updateProfile as apiUpdateProfile } from './api/users.js';
 /** Координатор приложения. Страницы чистые: render → строка HTML, действия → единая диспетчеризация. */
@@ -220,6 +222,7 @@ async function handleAction(el, e) {
             confirmAction('Удалить черновик?', 'Это действие нельзя отменить.', () => { deleteDraft(id); refresh(); toast('Черновик удалён'); });
             break;
         case 'publish': {
+            if (mediaPending) { toast('Дождись загрузки изображения'); break; }
             el.disabled = true;
             const result = await publishDraft();
             el.disabled = false;
@@ -346,33 +349,43 @@ function onInput(e) { const el = e.target; if (el.dataset.editor) {
     return;
 } if (el.matches('.comment-form textarea'))
     resize(el); }
-function onChange(e) { const el = e.target; if (el.dataset.filter) {
+async function onChange(e) { const el = e.target; if (el.dataset.filter) {
     feedFilters[el.dataset.filter] = el.value;
     refresh();
     return;
 } if (el.id === 'add-topic') {
     changeTopic(el.value);
     return;
-} if (el.id === 'cover-upload' && el.files?.[0]) {
+ } if (['cover-upload', 'inline-image-import'].includes(el.id) && el.files?.[0]) {
     const file = el.files[0];
-    if (file.size > 5 * 1024 * 1024) {
-        toast('Обложка больше 5 МБ');
-        return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => { updateCurrentDraft('coverImage', String(reader.result)); refresh(); };
-    reader.readAsDataURL(file);
-    return;
-} if (el.id === 'inline-image-import' && el.files?.[0]) {
-    const file = el.files[0];
-    if (file.size > 2 * 1024 * 1024) {
-        toast('В демо встроенное изображение должно быть меньше 2 МБ');
-        return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => { const area = document.getElementById('post-content'); if (!area)
-        return; const snippet = '\n![Изображение](' + String(reader.result) + ')\n'; area.setRangeText(snippet, area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input', { bubbles: true })); toast('Изображение вставлено в Markdown'); };
-    reader.readAsDataURL(file);
+    const isCover = el.id === 'cover-upload';
+    el.value = '';
+    if (mediaPending) { toast('Дождись загрузки предыдущего изображения'); return; }
+    const activeDraft = draft();
+    const area = document.getElementById('post-content');
+    const start = area?.selectionStart;
+    const end = area?.selectionEnd;
+    const originalText = area?.value;
+    mediaPending = true;
+    toast('Загружаем изображение…');
+    try {
+        const url = await uploadImage(file);
+        if (current.page !== 'editor' || draft() !== activeDraft) return;
+        if (isCover) {
+            updateCurrentDraft('coverImage', url);
+            refresh();
+        } else {
+            const currentArea = document.getElementById('post-content');
+            if (!currentArea) return;
+            const unchanged = currentArea.value === originalText;
+            currentArea.setRangeText('\n![Изображение](' + url + ')\n',
+                unchanged ? start : currentArea.selectionStart,
+                unchanged ? end : currentArea.selectionEnd, 'end');
+            currentArea.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        toast('Изображение загружено');
+    } catch (error) { toast(error.message || 'Не удалось загрузить изображение'); }
+    finally { mediaPending = false; }
     return;
 } if (el.id === 'markdown-import' && el.files?.[0]) {
     el.files[0].text().then(text => { updateCurrentDraft('content', text); refresh(); toast('Markdown импортирован'); });
@@ -477,4 +490,17 @@ function onKey(e) { if (e.key === 'Escape') {
     const input = document.getElementById('search-input');
     input?.focus();
 } }
-export function launch() { document.addEventListener('click', onClick); document.addEventListener('input', onInput); document.addEventListener('change', onChange); document.addEventListener('submit', onSubmit); document.addEventListener('keydown', onKey); window.addEventListener('scroll', () => { document.getElementById('back-top')?.classList.toggle('visible', window.scrollY > 500); }); startRouter(pageChanged); }
+function handleImageError(event) {
+    const img = event.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    const cover = img.closest('.post-cover');
+    if (cover) {
+        const card = cover.closest('.post-card');
+        cover.remove();
+        card?.classList.remove('with-cover');
+        card?.classList.add('no-cover');
+    } else if (img.closest('.article-image')) {
+        img.closest('.article-image').remove();
+    }
+}
+export function launch() { document.addEventListener('error', handleImageError, true); document.addEventListener('click', onClick); document.addEventListener('input', onInput); document.addEventListener('change', onChange); document.addEventListener('submit', onSubmit); document.addEventListener('keydown', onKey); window.addEventListener('scroll', () => { document.getElementById('back-top')?.classList.toggle('visible', window.scrollY > 500); }); startRouter(pageChanged); }

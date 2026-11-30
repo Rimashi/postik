@@ -74,6 +74,8 @@ services:
     # Не публикуем порт 8000! Только Nginx внутри сети обращается к api:8000.
     mem_limit: 384m
     cpus: '1.0'
+    volumes:
+      - uploads_data:/app/uploads
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
@@ -120,3 +122,4 @@ networks:
 
 volumes:
   data_pg: {}
+  uploads_data: {}
