@@ -30,6 +30,8 @@ COPY --chown=10001:10001 backend/app/ /app/app/
 COPY --chown=10001:10001 backend/migrations/ /app/migrations/
 COPY --chown=10001:10001 backend/alembic.ini /app/alembic.ini
 
+RUN install -d -m 0750 -o 10001 -g 10001 /app/uploads
+
 USER 10001:10001
 EXPOSE 8000
 STOPSIGNAL SIGTERM

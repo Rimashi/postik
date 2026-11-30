@@ -172,6 +172,9 @@
   gap:5px;
   font-size:11px
 }
+.with-cover .card-excerpt {
+  display:none
+}
 .no-cover .post-card-main {
   padding-top:16px
 }

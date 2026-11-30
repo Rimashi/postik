@@ -27,6 +27,7 @@ from .auth import (
     start_session,
 )
 from .database import engine, get_db
+from .media import router as media_router
 from .schemas import (
     PostCreate,
     PostRead,
@@ -50,6 +51,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Постик API", version="0.2.0", lifespan=lifespan)
+app.include_router(media_router)
 
 
 def post_output(post: models.Post) -> PostRead:
