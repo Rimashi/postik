@@ -17,6 +17,7 @@ export function resolve(pathname) {
   const pathnameOnly = String(pathname || '/').split(/[?#]/)[0];
   const path = pathnameOnly.replace(/\/+$/, '') || '/';
 
+  if (path === '/admin') return { page: 'moderation' };
   if (path === '/') return { page: 'home' };
   const known = Object.entries(routes).find(([, url]) => url === path);
   if (known) return { page: known[0] };

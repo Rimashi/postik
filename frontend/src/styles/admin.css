@@ -1,0 +1,15 @@
+.admin-tabs {display:flex;flex-wrap:wrap;gap:12px;margin:18px 0}
+.admin-toolbar {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0}
+.admin-toolbar h2 {margin-right:auto}
+.admin-toolbar form {display:flex;gap:6px;flex-wrap:wrap}
+.admin-toolbar input {background:var(--surface);border:1px solid var(--border);padding:8px;min-width:0;max-width:100%;border-radius:3px}
+.admin-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.admin-stats h2 {margin:8px 0 0;font-size:28px}
+.admin-scroll {overflow:auto;border:1px solid var(--border);border-radius:4px;background:var(--surface)}
+.admin-table {border-collapse:collapse;width:100%;text-align:left}
+.admin-table th,.admin-table td {padding:12px;border-bottom:1px solid var(--border);vertical-align:top}
+.admin-table th {color:var(--muted);font-size:12px;white-space:nowrap}
+.admin-table td a {color:var(--accent)}
+.admin-actions {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.admin-page>.admin-actions {margin-top:16px}
+.admin-table pre {white-space:pre-wrap;overflow-wrap:anywhere;max-width:420px;font-size:12px}

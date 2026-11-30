@@ -64,7 +64,8 @@ with engine.connect() as conn:
     }
     assert row == "uppercase", f"Username normalization failed: {row}"
     assert view == 0, f"View counter must default to zero: {view}"
-    assert "auth_sessions" in tables and len(tables) >= 7
+    assert "auth_sessions" in tables and "admin_audit" in tables and len(tables) >= 8
+    assert conn.execute(text("SELECT is_hidden FROM posts")).scalar_one() is False
     assert conn.execute(text("SELECT content_md FROM posts")).scalar_one() == "Сохранённые данные"
     # Проверяем CHECK, который в SQLite быстрых тестов отсутствует.
     try:
@@ -127,4 +128,23 @@ with TestClient(load_isolated_test_app(), base_url="http://testserver") as clien
     assert created.status_code == 201, created.text
     assert created.json()["author_username"] == "pg_student"
     assert client.get("/api/v1/posts/count").json()["count"] == 2
+    assert client.get("/api/v1/admin/overview").status_code == 403
+    with create_engine(url).begin() as conn:
+        conn.execute(text("UPDATE users SET role='admin' WHERE username='pg_student'"))
+    headers = {"X-CSRF-Token": csrf}
+    topic = client.post(
+        "/api/v1/admin/taxonomy/topics", json={"name": "О Постике"}, headers=headers
+    )
+    assert topic.status_code == 201, topic.text
+    assert client.get("/api/v1/admin/taxonomy/topics").status_code == 200
+    post_id = created.json()["id"]
+    hidden = client.patch(
+        f"/api/v1/admin/posts/{post_id}",
+        json={"is_hidden": True, "reason": "Integration test"},
+        headers=headers,
+    )
+    assert hidden.status_code == 200, hidden.text
+    assert client.get(f"/api/v1/posts/{post_id}").status_code == 404
+    assert client.get("/api/v1/admin/audit").json()[0]["action"] == "hide"
+    assert client.get("/api/v1/posts/count").json()["count"] == 1
 print("OK: HTTP auth + PostgreSQL ORM + article + view counter")

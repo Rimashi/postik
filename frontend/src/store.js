@@ -1,10 +1,11 @@
 import { listPosts } from './api/posts.js';
-import { listTopics } from './api/taxonomy.js';
+import { listTopics, listTags } from './api/taxonomy.js';
 import { getSession } from './api/auth.js';
-import { DEMO } from './data/demo.js';
+import { request } from './api/client.js';
+import { getProfile } from './api/users.js';
 const KEY = 'postik-demo-v1';
 // JWT живёт только в HttpOnly-cookie: браузерная сессия не хранится в localStorage.
-const defaults = () => ({ customPosts: [], customComments: [], saved: [], votes: {}, commentVotes: {}, following: [], interests: [...DEMO.topics], localDrafts: [], offlineCollections: [], myProfile: { displayName: 'Максим', bio: 'Люблю хорошие тексты, понятные интерфейсы и интересные технологии.' }, theme: 'dark', blockedTags: [] });
+const defaults = () => ({ customPosts: [], customComments: [], saved: [], votes: {}, commentVotes: {}, following: [], interests: [], localDrafts: [], offlineCollections: [], myProfile: { displayName: '', bio: '' }, theme: 'dark', blockedTags: [] });
 const parse = (key) => { try {
     return JSON.parse(localStorage.getItem(key) || 'null');
 }
@@ -24,7 +25,21 @@ let auth = { signedIn: false, name: '', user: null };
 let remotePosts = [];
 let remoteTopics = [];
 let serverError = '';
-const DEMO_ENABLED = import.meta.env?.VITE_DEMO_CONTENT === '1';
+let remoteAuthors = [];
+let remoteTags = [];
+let popular = [];
+export const tags = () => remoteTags.map(t=>t.name);
+export const popularPosts = () => popular;
+const profiles = new Map();
+export const topAuthors = () => remoteAuthors;
+export const profileData = name => profiles.get(name);
+export async function loadProfile(name) {
+    if (name==='me') name=authorName();
+    profiles.set(name, {loading:true});
+    try { const [user, items] = await Promise.all([getProfile(name), listPosts({author:name, limit:100})]); profiles.set(name,{user, posts:items.map(mapServerPost)}); }
+    catch(e) { profiles.set(name,{error:e.message}); }
+}
+export function forgetPost(id) { remotePosts=remotePosts.filter(p=>String(p.id)!==String(id)); popular=popular.filter(p=>String(p.id)!==String(id)); }
 export const state = () => data;
 export const session = () => auth;
 export const save = () => { try {
@@ -36,9 +51,9 @@ catch {
 } };
 export const update = (fn) => { fn(data); return save(); };
 export const updateSession = (value) => { auth = { ...auth, ...value }; };
-export const posts = () => [...remotePosts, ...(DEMO_ENABLED && remotePosts.length === 0 ? DEMO.posts.map(p => ({...p, isDemo: true})) : [])];
+export const posts = () => [...remotePosts];
 export const postById = (id) => posts().find(p => String(p.id) === String(id));
-export const comments = (postId) => [...(DEMO_ENABLED && remotePosts.length === 0 ? DEMO.comments : []), ...data.customComments].filter(c => String(c.post) === String(postId));
+export const comments = (postId) => data.customComments.filter(c => String(c.post) === String(postId));
 export const topics = () => remoteTopics.map(t => t.name);
 export const authorName = () => auth.user?.username || auth.name || '';
 export const topicId = name => remoteTopics.find(t => t.name === name)?.id;
@@ -63,7 +78,7 @@ export function getDraft(id) { const item = data.localDrafts.find(d => String(d.
 // Адаптер формата API -> текущий формат карточек/читалки.
 // Это позволяет не переписывать страницы и CSS при подключении FastAPI.
 export function mapServerPost(p) {
-    const names = p.topic_ids.map(id => remoteTopics.find(t => t.id === id)?.name).filter(Boolean);
+    const names = p.topic_names || p.topic_ids.map(id => remoteTopics.find(t => t.id === id)?.name).filter(Boolean);
     return {
         id: p.id, author_id: p.author_id, author: p.author_username,
         initials: p.author_username.slice(0, 2).toUpperCase(), color: '#e5dcd3',
@@ -79,18 +94,30 @@ export function mapServerPost(p) {
 export function rememberPost(p) {
     const mapped = mapServerPost(p);
     remotePosts = [mapped, ...remotePosts.filter(row => String(row.id) !== String(p.id))];
+    popular = [mapped, ...popular.filter(row=>String(row.id)!==String(p.id))].sort((a,b)=>(b.views||0)-(a.views||0)||(b.createdAt||0)-(a.createdAt||0)).slice(0,5);
     return mapped;
+}
+export async function refreshHome() {
+    const [authors, items] = await Promise.allSettled([request('/authors/top'), listPosts({limit:5, sort:'popular'})]);
+    if (authors.status === 'fulfilled') remoteAuthors=authors.value;
+    if (items.status === 'fulfilled') popular=items.value.map(mapServerPost);
 }
 export async function hydrate() {
     // Запрашиваем текущего пользователя, каталог и темы при каждом старте сайта.
     // Ошибка /auth/me 401 ожидаема для гостя и НЕ означает падение API.
-    const [me, topicResult, postResult] = await Promise.allSettled([
-        getSession(), listTopics(), listPosts({limit: 100}),
+    const [me, topicResult, postResult, authorsResult, tagsResult, popularResult] = await Promise.allSettled([
+        getSession(), listTopics(), listPosts({limit: 100}), request('/authors/top'), listTags(), listPosts({limit:5, sort:'popular'}),
     ]);
     if (me.status === 'fulfilled') setRemoteProfile(me.value);
     else updateSession({signedIn: false, user: null, name: ''});
     if (topicResult.status === 'fulfilled') remoteTopics = topicResult.value;
+    else remoteTopics = [];
     if (postResult.status === 'fulfilled') remotePosts = postResult.value.map(mapServerPost);
+    else remotePosts = [];
+    remoteAuthors = authorsResult.status === 'fulfilled' ? authorsResult.value : [];
+    remoteTags = tagsResult.status === 'fulfilled' ? tagsResult.value : [];
+    popular = popularResult.status === 'fulfilled' ? popularResult.value.map(mapServerPost) : [];
+    profiles.clear();
     serverError = topicResult.status === 'rejected' || postResult.status === 'rejected'
         ? 'Сервер API недоступен. Запусти FastAPI и проверь /api/health.' : '';
 }
