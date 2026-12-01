@@ -158,3 +158,10 @@
   max-width:100%;
   margin:18px auto
 }
+.work-editor-fields {min-width:0;border:0;padding:0;margin:0}
+.work-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.work-group {margin:16px 0}
+.work-group h3 {margin-bottom:8px}
+.work-row a {display:flex;flex:1;min-width:0;flex-direction:column;gap:4px;color:var(--text);overflow-wrap:anywhere}
+.work-row small {color:var(--muted)}
+.work-editor-fields [hidden] {display:none!important}

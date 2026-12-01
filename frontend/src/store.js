@@ -30,6 +30,24 @@ const collectionErrors = {};
 export const collectionError = name => collectionErrors[name] || '';
 export const collectionPosts = name => collections[name] || [];
 export const follows = id => social.following.includes(Number(id));
+export const followableAuthorIds = p => [...new Set([
+    ...(p.authorIsActive !== false ? [p.author_id] : []),
+    ...(p.coauthors || []).filter(c => c.is_active !== false).map(c => c.id),
+].map(Number).filter(id => Number.isSafeInteger(id) && id > 0 && id !== Number(auth.user?.id)))];
+export async function followArticleAuthors(postId) {
+    if (!auth.user) throw new Error('Войдите в аккаунт');
+    if (socialPending) throw new Error('Подождите завершения запроса');
+    socialPending=true;
+    try {
+        if (!socialReady) await loadSocial();
+        const epoch=socialEpoch, uid=auth.user?.id;
+        if (!uid || !socialReady) throw new Error('Не удалось загрузить настройки аккаунта');
+        const result=await request(`/social/posts/${Number(postId)}/follows`,{method:'PUT'});
+        if (epoch!==socialEpoch || auth.user?.id!==uid) return;
+        social.following=result.following;
+        return result;
+    } finally { socialPending=false; }
+}
 export const bookmarked = id => social.saved.includes(Number(id));
 export const interested = id => social.interests.includes(Number(id));
 export const myVote = (id, comment=false) => Number((comment ? social.comment_votes : social.votes)[id] || 0);
@@ -170,7 +188,7 @@ export function toggleOffline(post) { if (!post)
     group = { id: 'collection-' + Date.now(), date, title: 'Подборка от ' + date, items: [] };
     s.offlineCollections.unshift(group);
 } group.items.push({ id: post.id, title: post.title, author: post.author, excerpt: post.excerpt, topic: post.topic, tags: post.tags || [], content: post.content, savedAt: Date.now() }); }); return !exists; }
-export function addDraft(draft) { update(s => { const idx = s.localDrafts.findIndex(d => String(d.id) === String(draft.id)); const record = { id: draft.id, updated: Date.now(), data: { ...draft } }; if (idx < 0)
+export function addDraft(draft) { return update(s => { const idx = s.localDrafts.findIndex(d => String(d.id) === String(draft.id)); const record = { id: draft.id, updated: Date.now(), data: { ...draft } }; if (idx < 0)
     s.localDrafts.unshift(record);
 else
     s.localDrafts[idx] = record; }); }
@@ -184,7 +202,7 @@ export function mapServerPost(p) {
     return {
         id: p.id, author_id: p.author_id, author: p.author_username,
         coauthors: p.coauthors || [], editRevision: p.edit_revision || 1,
-        authorBio:p.author_bio, authorCity:p.author_city, authorSite:p.author_other_site,
+        authorIsActive:p.author_is_active, authorBio:p.author_bio, authorCity:p.author_city, authorSite:p.author_other_site,
         initials: p.author_username.slice(0, 2).toUpperCase(), color: '#e5dcd3',
         title: p.title, excerpt: p.summary || '', content: p.content_md,
         kind: p.format, format: p.format, topic: names[0] || '', topics: names,

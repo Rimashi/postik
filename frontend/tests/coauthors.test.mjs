@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canEdit, isOwn, updateSession, rememberPost, loadCollection } from '../src/store.js';
+import { canEdit, isOwn, updateSession, rememberPost, loadCollection, followArticleAuthors, followableAuthorIds } from '../src/store.js';
 import { selectedPosts } from '../src/pages/feed.js';
 import { authorLinks, postCard } from '../src/components/card.js';
-import { renderArticle } from '../src/pages/article.js';
+import { renderArticle, articleFollowButton } from '../src/pages/article.js';
 import { listInvitations, inviteAuthor, decideInvitation, removeMember, renderInvitations, memberPanel } from '../src/pages/coauthors.js';
 import { resolve } from '../src/router.js';
 const post={id:42, author_id:2,author_username:'main_author',title:'Shared post',summary:'',content_md:'## Hello',format:'article',cover_url:null,topic_ids:[],tag_names:[],parent_id:null,published_at:'2026-12-01T10:00:00Z',coauthors:[{id:3,username:'coauthor'}],edit_revision:4};
@@ -47,5 +47,26 @@ test('invitation actions use authenticated CSRF API and escaped names',async()=>
         assert.deepEqual(seen.map(x=>x[1]),['GET','POST','PUT','DELETE']);
         assert.deepEqual(JSON.parse(seen[1][2]),{username:'coauthor'});
         assert.deepEqual(JSON.parse(seen[2][2]),{action:'accept'});
+    } finally {globalThis.fetch=oldFetch;globalThis.document=oldDocument;}
+});
+
+test('coauthor biography and collective subscription preserve existing follows',async()=>{
+    const oldFetch=globalThis.fetch, oldDocument=globalThis.document;
+    try {
+        updateSession({signedIn:true,user:{id:99,username:'reader'}});
+        const p=rememberPost({...post,coauthors:[{id:3,username:'coauthor',bio:'<bio>',city:'Москва',other_site:'В разработке'}]});
+        assert.match(renderArticle(42),/&lt;bio&gt;/);assert.match(renderArticle(42),/Москва/);assert.match(renderArticle(42),/В разработке/);
+        assert.match(articleFollowButton(p),/Подписаться на всех авторов/);
+        globalThis.document={cookie:'postik_csrf=token'};
+        globalThis.fetch=async (url,options)=>{
+            if(options.method==='GET') return json({following:[2,8],saved:[],interests:[],votes:{},comment_votes:{}});
+            assert.match(url,/social\/posts\/42\/follows$/);assert.equal(options.method,'PUT');assert.equal(options.headers['X-CSRF-Token'],'token');
+            return json({following:[2,3,8],author_ids:[2,3]});
+        };
+        await followArticleAuthors(42);
+        assert.match(articleFollowButton(p),/disabled.*Вы подписаны на всех/);
+        updateSession({signedIn:true,user:{id:2,username:'main_author'}});
+        assert.deepEqual(followableAuthorIds(p),[3]);
+        assert.deepEqual(followableAuthorIds({...p,coauthors:[{id:3,is_active:false}]}),[]);
     } finally {globalThis.fetch=oldFetch;globalThis.document=oldDocument;}
 });

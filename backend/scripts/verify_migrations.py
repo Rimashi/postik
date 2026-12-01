@@ -66,7 +66,8 @@ with engine.connect() as conn:
     assert view == 0, f"View counter must default to zero: {view}"
     assert "auth_sessions" in tables and "admin_audit" in tables and len(tables) >= 8
     assert conn.execute(text("SELECT is_hidden FROM posts")).scalar_one() is False
-    assert "post_coauthors" in tables
+    assert "post_coauthors" in tables and "user_warnings" in tables
+    assert conn.execute(text("SELECT status FROM posts")).scalar_one() == "published"
     assert conn.execute(text("SELECT edit_revision FROM posts")).scalar_one() == 1
     assert conn.execute(text("SELECT content_md FROM posts")).scalar_one() == "Сохранённые данные"
     # Проверяем CHECK, который в SQLite быстрых тестов отсутствует.
@@ -235,6 +236,31 @@ with TestClient(load_isolated_test_app(), base_url="http://testserver") as clien
             ).status_code
             == 409
         )
+
+    # Verify the draft migration, constraints and publication identity on actual PostgreSQL.
+    work_data = {
+        "client_draft_id": "pg-draft-0008-check",
+        "title": "PG private draft",
+        "content_md": "Draft body",
+        "format": "article",
+        "topic_ids": [1],
+        "tag_names": ["PGDraft"],
+    }
+    draft_response = client.post("/api/v1/work", json=work_data, headers=headers)
+    assert draft_response.status_code == 201, draft_response.text
+    draft = draft_response.json()
+    draft_id = draft["id"]
+    assert draft["status"] == "draft" and draft["published_at"] is None
+    assert client.get(f"/api/v1/posts/{draft_id}").status_code == 404
+    assert client.get(f"/api/v1/admin/posts/{draft_id}").status_code == 404
+    with engine.begin() as conn:
+        assert (
+            conn.execute(
+                text("SELECT status FROM posts WHERE id=:id"), {"id": draft_id}
+            ).scalar_one()
+            == "draft"
+        )
+    assert client.delete(f"/api/v1/work/{draft_id}?revision=1", headers=headers).status_code == 204
 
     hidden = client.patch(
         f"/api/v1/admin/posts/{post_id}",

@@ -1,4 +1,6 @@
 import { listInvitations, listMembers, inviteAuthor, decideInvitation, removeMember, renderInvitations, memberPanel } from './pages/coauthors.js';
+import { deleteWork } from './api/work.js';
+import { workList, loadWork, resetWork } from './pages/work.js';
 import { updatePost } from './api/posts.js';
 import { getPost as apiGetPost } from './api/posts.js';
 import { uploadImage } from './api/media.js';
@@ -15,11 +17,12 @@ import { esc, icon, username } from './shared/html.js';
 import { renderHome } from './pages/home.js';
 import { renderFeed, feedFilters, resetFeed } from './pages/feed.js';
 import { renderArticle, branchHTML } from './pages/article.js';
-import { renderEditor, newDraft, openDraft, saveCurrentDraft, updateCurrentDraft, handleEditorInput, changeTopic, initializeEditor, resize, publishDraft, draftList, draft } from './pages/editor.js';
+import { renderEditor, newDraft, openDraft, saveCurrentDraft, updateCurrentDraft, handleEditorInput, changeTopic, initializeEditor, resize, publishDraft, draftList, draft, clearDraft, syncDraft, openServerDraft } from './pages/editor.js';
 import { renderLibrary, libraryFilters, download, snapshotMd } from './pages/library.js';
 import { authPage, settingsPage, profilePage } from './pages/account.js';
 import { renderAdmin, resetAdmin, loadAdmin, adminAction, adminSubmit, isAdmin } from './pages/admin.js';
-import { hydrate, forgetPost, loadProfile, refreshHome, loadSocial, loadCollection, changeSocial, myVote, follows, bookmarked } from './store.js';
+import { hydrate, forgetPost, loadProfile, refreshHome, loadSocial, loadCollection, changeSocial, followArticleAuthors, followableAuthorIds, myVote, follows, bookmarked } from './store.js';
+let editorLoading=false, editorError='';
 let current = { page: 'home' }, menuOpen = false, accountOpen = false, mobileSearch = false, toastTimer, modalCallback = null;
 const root = document.getElementById('app'), overlay = document.getElementById('overlay-root');
 const navigation = [['/', 'Главная'], ['/posts', 'Публикации'], ['/following', 'Подписки']];
@@ -50,7 +53,7 @@ function renderPage() { switch (current.page) {
     case 'bookmarks':
     case 'mine': return renderFeed(current.page);
     case 'article': return renderArticle(current.id);
-    case 'editor': return renderEditor();
+    case 'editor': return !session().signedIn ? '<div class="empty">Войдите, чтобы работать с черновиками. <a href="/login" data-link>Войти</a></div>' : editorLoading ? '<p class="empty">Загрузка материала…</p>' : editorError ? `<p class="notice">${esc(editorError)} <a href="/my-posts" data-link>Мои публикации</a></p>` : renderEditor();
     case 'offline': return renderLibrary();
     case 'profile': return profilePage(current.name);
     case 'settings': return settingsPage();
@@ -60,8 +63,13 @@ function renderPage() { switch (current.page) {
     case 'moderation': return renderAdmin();
     default: return '<div class="empty"><h1>Страница не найдена</h1><a href="/" data-link>На главную</a></div>';
 } }
-function pageChanged(route) { setMenu(false, false); closeModal(); current = route; if(route.page === 'coauthorship') { invitations=null; invitationError=''; } accountOpen = false; mobileSearch = false; const commentsRequest = route.page === 'article' ? loadComments(route.id).catch(() => {}) : null; if (route.page === 'editor' && !draft())
-    newDraft(); renderAll();
+function pageChanged(route) { if(current.page==='editor'&&!editorLoading&&!editorError) saveCurrentDraft(); setMenu(false, false); closeModal(); current = route; if(route.page === 'coauthorship') { invitations=null; invitationError=''; } accountOpen = false; mobileSearch = false; const commentsRequest = route.page === 'article' ? loadComments(route.id).catch(() => {}) : null; editorLoading=route.page==='editor'&&!!route.id; editorError='';
+    if(route.page==='editor'&&!route.id) draft();
+    renderAll();
+    if(route.page==='editor'&&route.id&&session().signedIn){
+        openServerDraft(route.id,()=>current===route).catch(e=>{if(current===route) editorError=e.message;}).finally(()=>{if(current===route){editorLoading=false;refresh(false);}});
+    }
+    if(route.page==='mine'&&session().signedIn) loadWork().then(()=>{if(current===route) refresh();});
     if (['following','bookmarks','mine'].includes(route.page)) loadCollection(route.page).catch(()=>{}).then(()=>{if(current===route) refresh();});
     if (route.page === 'home') refreshHome().then(() => { if(current===route) refresh(); });
     if (route.page === 'moderation') { resetAdmin(); loadAdmin(() => { if(current===route) refresh(); }); }
@@ -85,8 +93,8 @@ function pageChanged(route) { setMenu(false, false); closeModal(); current = rou
 function afterPageRender() { if (current.page === 'mine') {
     const el = document.getElementById('drafts-area');
     if (el)
-        el.innerHTML = draftList();
-} if (current.page === 'editor')
+        el.innerHTML = workList()+draftList();
+} if (current.page === 'editor' && !editorLoading && !editorError && session().signedIn)
     initializeEditor(); }
 function renderAll() { setMenu(false, false); accountOpen=false; document.documentElement.dataset.postikVersion = '14'; document.documentElement.classList.toggle('dark', state().theme === 'dark'); root.innerHTML = shell(); renderContent();
     const status = serverStatus();
@@ -147,8 +155,8 @@ async function handleAction(el, e) {
             el.disabled=true;
             try {
                 if(act==='collab-manage') await showMembers(id, route);
-                else if(act==='collab-remove') { await removeMember(id,value); await refreshArticleAfterCollab(id,route); await showMembers(id,route); }
-                else { await decideInvitation(id,value); if(current===route) { await refreshInvitations(route); await refreshArticleAfterCollab(id,route).catch(()=>{}); toast('Соавторство обновлено'); } }
+                else if(act==='collab-remove') { await removeMember(id,value); if(route.page==='article') await refreshArticleAfterCollab(id,route); await showMembers(id,route); }
+                else { await decideInvitation(id,value); if(current===route) { await refreshInvitations(route); if(route.page==='article') await refreshArticleAfterCollab(id,route).catch(()=>{}); toast('Соавторство обновлено'); } }
             } catch(error) { if(current===route) toast(error.message); }
             finally { el.disabled=false; }
             break;
@@ -198,12 +206,32 @@ async function handleAction(el, e) {
             setMenu(false, false);
             try {
                 await apiLogout();
+                clearDraft();resetWork();
                 updateSession({ signedIn: false, user: null, name: '' });
                 renderAll();
                 navigateTo('/login');
                 toast('Вы вышли из аккаунта');
             } catch (error) { toast(error.message); }
             break;
+        case 'follow-authors': {
+            if(el.disabled) break;
+            const route=current;
+            el.disabled=true;
+            let subscribed=false;
+            try {
+                const result=await followArticleAuthors(id);
+                if(result && current===route) {
+                    const post=postById(id);
+                    // The server derives eligible IDs, even if an author was blocked since rendering.
+                    subscribed=!!result.author_ids.length && result.author_ids.every(follows);
+                    el.classList.toggle('is-following', subscribed);
+                    el.textContent=subscribed?'Вы подписаны на всех':(post && followableAuthorIds(post).length?'Подписаться на всех авторов':'Нет доступных авторов');
+                    if(!result.author_ids.length) toast('Нет доступных авторов для подписки');
+                }
+            } catch(error) { if(current===route) toast(error.message); }
+            finally {el.disabled=subscribed;}
+            break;
+        }
         case 'vote':
         case 'bookmark':
         case 'follow': {
@@ -300,6 +328,23 @@ async function handleAction(el, e) {
                 target.scrollIntoView({ behavior: 'smooth', block: 'center' });
             break;
         }
+        case 'reload-work':
+            await loadWork(); if(current.page==='mine') refresh(); break;
+        case 'delete-work': {
+            if(!window.confirm('Удалить серверный черновик?')) break;
+            const route=current;el.disabled=true;
+            try{await deleteWork(id,value);await loadWork();if(current===route) refresh();toast('Черновик удалён');}
+            catch(error){toast(error.message);}finally{el.disabled=false;}
+            break;
+        }
+        case 'save-work':
+        case 'invite-work': {
+            if(mediaPending||el.disabled) break;
+            const route=current,d=draft();el.disabled=true;
+            try { await syncDraft({force:act==='save-work',invite:act==='invite-work'}); if(current===route&&draft()===d){refresh();toast(act==='invite-work'?'Приглашения отправлены':'Черновик сохранён');} }
+            catch(error){if(current===route) toast(error.message);}finally{el.disabled=false;}
+            break;
+        }
         case 'new-draft':
             saveCurrentDraft();
             newDraft();
@@ -315,10 +360,14 @@ async function handleAction(el, e) {
         case 'publish': {
             if (mediaPending) { toast('Дождись загрузки изображения'); break; }
             el.disabled = true;
+            const form = document.querySelector('.work-editor-fields');
+            if(form) form.disabled=true;
             const result = await publishDraft();
+            if(form) form.disabled=false;
             el.disabled = false;
             if (result.error)
                 toast(result.error);
+            else if(result.review) {toast('Материал отправлен на рассмотрение');navigateTo('/my-posts');}
             else {
                 toast('Публикация сохранена в PostgreSQL');
                 navigateTo('/posts/' + result.post.id);
@@ -464,7 +513,9 @@ async function onChange(e) { const el = e.target; if (el.dataset.filter) {
     mediaPending = true;
     toast('Загружаем изображение…');
     try {
-        const url = await uploadImage(file);
+        const saved=await syncDraft();
+        if(current.page!=='editor'||draft()!==activeDraft) return;
+        const url = await uploadImage(file,saved.serverId);
         if (current.page !== 'editor' || draft() !== activeDraft) return;
         if (isCover) {
             updateCurrentDraft('coverImage', url);
@@ -560,7 +611,7 @@ async function onSubmit(e) {
                 const user = reg
                     ? await apiRegister({username: String(data.username), email: String(data.email), password: String(data.password)})
                     : await apiLogin({email: String(data.email), password: String(data.password)});
-                setRemoteProfile(user);
+                clearDraft();resetWork();setRemoteProfile(user);
                 try { await loadSocial(); } catch(error) { toast(error.message); }
                 renderAll();
                 navigateTo('/');

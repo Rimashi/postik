@@ -3,5 +3,5 @@ export const icon = (name, size = 18) => { const paths = { home: '<path d="m3 10
 export const slug = v => String(v ?? '').toLocaleLowerCase('ru').trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
 export const username = name => String(name ?? '').trim().replace(/[^\p{L}\p{N}_-]/gu, '-').toLowerCase();
 export const formatDate = d => new Date(d).toLocaleDateString('ru-RU');
-export const safeImage = v => (/^(\/assets\/|\/api\/v1\/uploads\/[a-f0-9]{32}\.webp$|data:image\/(png|jpeg|webp|gif);base64,|https?:\/\/)/i.test(String(v || '')) ? esc(v) : '');
+export const safeImage = v => (/^(\/assets\/|\/api\/v1\/uploads\/(?:private\/\d+\/)?[a-f0-9]{32}\.webp$|data:image\/(png|jpeg|webp|gif);base64,|https?:\/\/)/i.test(String(v || '')) ? esc(v) : '');
 export const plainText = v => String(v || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/[#>*`_\[\]]/g, '').trim();

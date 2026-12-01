@@ -53,7 +53,11 @@ def test_consent_edit_revision_and_removal(registered, topics):
             ).status_code
             == 200
         )
-        assert stranger.get(path).json()["coauthors"] == [{"id": uid, "username": "coauthor"}]
+        fields = {"bio": "Соавтор", "city": "Москва", "other_site": "В разработке"}
+        assert member.patch("/api/v1/users/me", json=fields, headers=headers).status_code == 200
+        assert stranger.get(path).json()["coauthors"] == [
+            {"id": uid, "username": "coauthor", "is_active": True, **fields}
+        ]
         assert stranger.get("/api/v1/posts?author=coauthor").json()[0]["id"] == pid
         assert member.get("/api/v1/posts?collection=mine").json()[0]["id"] == pid
         assert any(row["id"] == uid for row in stranger.get("/api/v1/authors/top").json())
@@ -146,3 +150,51 @@ def test_invalid_invitation_rolls_back_creation_and_hidden_post(registered, topi
             ).status_code
             == 404
         )
+
+
+def test_follow_all_confirmed_authors(registered, topics):
+    owner = registered
+    owner_id = owner.get("/api/v1/auth/me").json()["id"]
+    with (
+        TestClient(app, base_url="http://testserver") as member,
+        TestClient(app, base_url="http://testserver") as reader,
+        TestClient(app, base_url="http://testserver") as pending,
+    ):
+        uid = register(member, "coauthor")
+        register(reader, "reader")
+        pending_id = register(pending, "pending_author")
+        response = make_post(owner, coauthor_names=["coauthor", "pending_author"])
+        assert response.status_code == 201, response.text
+        pid = response.json()["id"]
+        path = f"/api/v1/social/posts/{pid}/follows"
+        h = csrf_headers(reader)
+        assert reader.put(path).status_code == 403
+        assert reader.put(path, headers=h).json()["author_ids"] == [owner_id]
+        assert (
+            member.put(
+                f"/api/v1/coauthors/posts/{pid}/decision",
+                json={"action": "accept"},
+                headers=csrf_headers(member),
+            ).status_code
+            == 200
+        )
+        # Already following an unrelated user: bulk follow must not unsubscribe them.
+        assert (
+            reader.put(
+                f"/api/v1/social/follows/{pending_id}", json={"enabled": True}, headers=h
+            ).status_code
+            == 200
+        )
+        for _ in range(2):
+            result = reader.put(path, headers=h)
+            assert result.status_code == 200, result.text
+            assert set(result.json()["author_ids"]) == {owner_id, uid}
+            assert set(result.json()["following"]) == {owner_id, uid, pending_id}
+        assert set(reader.get("/api/v1/social/me").json()["following"]) == {
+            owner_id,
+            uid,
+            pending_id,
+        }
+        assert owner.put(path, headers=csrf_headers(owner)).json()["author_ids"] == [uid]
+        assert member.put(path, headers=csrf_headers(member)).json()["author_ids"] == [owner_id]
+        assert reader.put("/api/v1/social/posts/999999/follows", headers=h).status_code == 404
