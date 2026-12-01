@@ -18,6 +18,17 @@
   font-size:29px;
   border-radius:8px
 }
+.profile-header > div:last-child {
+  min-width:0;
+  overflow-wrap:anywhere
+}
+.profile-header .profile-meta {
+  color:var(--text);
+  overflow-wrap:anywhere
+}
+.profile-meta span {
+  color:var(--muted)
+}
 .profile-header h1 {
   font-size:28px;
   margin:5px 0

@@ -66,6 +66,8 @@ with engine.connect() as conn:
     assert view == 0, f"View counter must default to zero: {view}"
     assert "auth_sessions" in tables and "admin_audit" in tables and len(tables) >= 8
     assert conn.execute(text("SELECT is_hidden FROM posts")).scalar_one() is False
+    assert "post_coauthors" in tables
+    assert conn.execute(text("SELECT edit_revision FROM posts")).scalar_one() == 1
     assert conn.execute(text("SELECT content_md FROM posts")).scalar_one() == "Сохранённые данные"
     # Проверяем CHECK, который в SQLite быстрых тестов отсутствует.
     try:
@@ -203,6 +205,37 @@ with TestClient(load_isolated_test_app(), base_url="http://testserver") as clien
         assert reader.get(f"/api/v1/posts/{post_id}").json()["score"] == 1
         assert reader.get(comments_url).json()[0]["score"] == -1
         assert reader.get("/api/v1/social/me").json()["saved"] == []
+        invitation = f"/api/v1/coauthors/posts/{post_id}"
+        assert (
+            client.post(invitation, json={"username": "pg_reader"}, headers=headers).status_code
+            == 201
+        )
+        assert reader.get("/api/v1/coauthors/me").json()[0]["status"] == "pending"
+        assert (
+            reader.put(
+                f"{invitation}/decision", json={"action": "accept"}, headers=reader_headers
+            ).status_code
+            == 200
+        )
+        assert (
+            reader.get(f"/api/v1/posts/{post_id}").json()["coauthors"][0]["username"] == "pg_reader"
+        )
+        edited = reader.patch(
+            f"/api/v1/posts/{post_id}",
+            json={"content_md": "PG shared edit", "edit_revision": 1},
+            headers=reader_headers,
+        )
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["edit_revision"] == 2
+        assert (
+            client.patch(
+                f"/api/v1/posts/{post_id}",
+                json={"content_md": "stale", "edit_revision": 1},
+                headers=headers,
+            ).status_code
+            == 409
+        )
+
     hidden = client.patch(
         f"/api/v1/admin/posts/{post_id}",
         json={"is_hidden": True, "reason": "Integration test"},

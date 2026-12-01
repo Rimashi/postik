@@ -10,6 +10,7 @@ export const routes = {
   login: '/login',
   register: '/register',
   settings: '/settings',
+  coauthorship: '/coauthorship',
   moderation: '/moderation',
 };
 

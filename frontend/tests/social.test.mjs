@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changeSocial, follows, bookmarked, interested, myVote, loadSocial, loadCollection, updateSession, rememberPost, setRemoteProfile, state } from '../src/store.js';
+import { changeSocial, follows, bookmarked, interested, myVote, loadSocial, loadCollection, updateSession, rememberPost, setRemoteProfile, loadProfile, state } from '../src/store.js';
 import { selectedPosts } from '../src/pages/feed.js';
 import { postCard } from '../src/components/card.js';
 import { renderArticle } from '../src/pages/article.js';
-import { settingsPage } from '../src/pages/account.js';
+import { settingsPage, profilePage } from '../src/pages/account.js';
 import { markdownWithHeadings } from '../src/shared/markdown.js';
 import { applyAccountMenu } from '../src/shared/account-menu.js';
 import { startRouter, navigate } from '../src/router.js';
@@ -44,7 +44,7 @@ test('profile uses server fields and article renders author metadata safely',()=
     assert.match(settingsPage(), /value="столица мира"/);assert.match(settingsPage(), /value="в разработке"/);
     rememberPost(post);
     const article=renderArticle(42);
-    assert.match(article,/&lt;Bio&gt;/);assert.match(article,/Столица мира/);assert.match(article,/В разработке/);assert.doesNotMatch(article,/<Bio>/);
+    assert.match(article,/&lt;Bio&gt;/);assert.match(article,/<span>Город:<\/span> Столица мира/);assert.match(article,/<span>Сайт:<\/span> В разработке/);assert.doesNotMatch(article,/<Bio>/);
 });
 test('automatic anchors match parsed headings, excluding fenced code and allowing h4',()=>{
     const {html,headings}=markdownWithHeadings('# A\n```\n## not a heading\n```\n#### **B**\n## <safe>\n## A');
@@ -68,4 +68,20 @@ test('same-page anchor history does not re-render the route; account toggles hea
         applyAccountMenu(root,true);assert.equal(panel.hidden,false);assert.equal(attrs['aria-expanded'],'true');
         applyAccountMenu(root,false);assert.equal(panel.hidden,true);assert.equal(scrolls,1);assert.equal(changed,3);
     } finally {Object.assign(globalThis,old);}
+});
+
+test('public profile labels metadata, escapes values and omits absent fields', async()=>{
+    const oldFetch=globalThis.fetch;
+    let user={id:2,username:'author',bio:'О себе',city:'<City>',other_site:'<Site>'};
+    globalThis.fetch=async url=>url.includes('/users/')?json(user):json([]);
+    try {
+        await loadProfile('author');
+        const page=profilePage('author');
+        assert.match(page, /<span>Город:<\/span> &lt;City&gt;/);
+        assert.match(page, /<span>Личный сайт:<\/span> &lt;Site&gt;/);
+        assert.doesNotMatch(page, /<City>|<Site>/);
+        user={...user,city:null,other_site:''};
+        await loadProfile('author');
+        assert.doesNotMatch(profilePage('author'), /Город:|Личный сайт:/);
+    } finally {globalThis.fetch=oldFetch;}
 });

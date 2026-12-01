@@ -191,3 +191,15 @@
 /* A text-only card should not reserve the height of a cover. */
 .post-card.no-cover {min-height:0;align-self:start}
 .no-cover .card-foot {margin-top:12px}
+
+/* Compact author attribution without changing the existing card layout. */
+.author-group {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-width:0}
+.author-group .author-inline {max-width:100%;min-width:0}
+.author-group .author-inline b {overflow-wrap:anywhere;white-space:normal}
+.author-date {color:var(--muted);font-size:11px}
+.coauthor-side {border-top:1px solid var(--border);margin-top:12px;padding-top:12px;display:grid;gap:6px;min-width:0}
+.collab-row {border:1px solid var(--border);border-radius:4px;padding:12px;margin:10px 0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;overflow-wrap:anywhere}
+.collab-actions {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.collab-row p {margin:4px 0 0}
+.modal-window form[data-form^="collab-"] {display:grid;gap:12px}
+.modal-window form[data-form="collab-edit"] textarea {width:100%;min-height:180px;resize:vertical}
