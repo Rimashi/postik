@@ -241,3 +241,5 @@
 .back-top.visible {
   display:block
 }
+
+.account-menu[hidden] { display:none !important; }

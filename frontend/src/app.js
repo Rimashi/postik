@@ -1,6 +1,7 @@
 import { getPost as apiGetPost } from './api/posts.js';
 import { uploadImage } from './api/media.js';
 import { applyMobileMenu } from './shared/mobile-menu.js';
+import { applyAccountMenu } from './shared/account-menu.js';
 let mediaPending = false;
 import { login as apiLogin, register as apiRegister, logout as apiLogout } from './api/auth.js';
 import { updateProfile as apiUpdateProfile } from './api/users.js';
@@ -15,20 +16,24 @@ import { renderEditor, newDraft, openDraft, saveCurrentDraft, updateCurrentDraft
 import { renderLibrary, libraryFilters, download, snapshotMd } from './pages/library.js';
 import { authPage, settingsPage, profilePage } from './pages/account.js';
 import { renderAdmin, resetAdmin, loadAdmin, adminAction, adminSubmit, isAdmin } from './pages/admin.js';
-import { hydrate, forgetPost, loadProfile, refreshHome } from './store.js';
+import { hydrate, forgetPost, loadProfile, refreshHome, loadSocial, loadCollection, changeSocial, myVote, follows, bookmarked } from './store.js';
 let current = { page: 'home' }, menuOpen = false, accountOpen = false, mobileSearch = false, toastTimer, modalCallback = null;
 const root = document.getElementById('app'), overlay = document.getElementById('overlay-root');
 const navigation = [['/', 'Главная'], ['/posts', 'Публикации'], ['/following', 'Подписки']];
-function shell() { const logged = session().signedIn; return `<header class="site-header"><div class="header-inner"><a class="brand" href="/" data-link aria-label="Постик: главная"><span class="brand-mark">п<span>•</span></span><span class="brand-text">постик<span class="brand-dot">.</span></span></a><nav class="main-nav" aria-label="Навигация">${navigation.map(([url, label]) => `<a href="${url}" data-link class="${location.pathname === url ? 'active' : ''}">${label}</a>`).join('')}</nav><span class="mobile-page-title">${esc(pageTitle())}</span><div class="header-search" id="header-search"><span class="search-icon">${icon('search')}</span><input id="search-input" type="search" placeholder="Поиск публикаций" value="${esc(feedFilters.search)}" aria-label="Поиск публикаций"><span class="search-key">/</span></div><button class="icon-button mobile-search-button" data-act="toggle-search" aria-label="Поиск">${icon('search')}</button>${logged ? `<a class="primary header-write" href="/editor" data-link data-new-draft>${icon('plus')} <span>Написать</span></a>` : ''}<button class="icon-button theme-switch" data-act="theme" aria-label="Сменить тему">${icon(state().theme === 'dark' ? 'sun' : 'moon')}</button>${logged ? `<button class="avatar-button" data-act="account" aria-label="Аккаунт">${esc(authorName().slice(0, 1).toUpperCase())}</button>` : `<a href="/login" data-link class="outline header-login">Войти</a>`}<button class="icon-button burger" data-act="menu" aria-label="Меню" aria-controls="mobile-menu" aria-expanded="false">${icon('menu')}</button></div>${accountOpen && logged ? `<div class="account-menu"><div class="account-menu-head"><strong>${esc(authorName())}</strong><small>Профиль Постика</small></div>${[['/users/' + encodeURIComponent(username(authorName())), 'Мой профиль'], ['/my-posts', 'Мои публикации'], ['/bookmarks', 'Закладки'], ['/offline', 'Офлайн-подборки'], ['/settings', 'Настройки профиля'], ...(isAdmin() ? [['/moderation', 'Администрирование']] : [])].map(([url, title]) => `<a href="${url}" data-link>${title}</a>`).join('')}<button data-act="logout">Выйти из аккаунта ${icon('log')}</button></div>` : ''}</header><div class="mobile-search-panel ${mobileSearch ? 'open' : ''}" id="mobile-search-panel"><input type="search" id="mobile-search-input" placeholder="Найти публикацию" value="${esc(feedFilters.search)}" aria-label="Мобильный поиск"></div><div class="mobile-menu-scrim" data-act="close-menu" hidden aria-hidden="true"></div><nav id="mobile-menu" class="mobile-dropdown" aria-label="Мобильное меню" hidden>${navigation.map(([url, label]) => `<a href="${url}" data-link>${label}</a>`).join('')}${logged ? `<a href="/bookmarks" data-link>Закладки</a><a href="/my-posts" data-link>Мои публикации</a><a href="/offline" data-link>Офлайн-подборки</a><a href="/editor" data-link data-new-draft>Написать публикацию</a>${isAdmin() ? '<a href="/moderation" data-link>Администрирование</a>' : ''}<button data-act="logout">Выйти из аккаунта</button>` : `<a href="/login" data-link>Войти</a><a href="/register" data-link>Зарегистрироваться</a>`}</nav><main id="main" class="main-container" tabindex="-1"></main><footer class="site-footer">ПОСТИК / ЕСТЬ ЧТО ОБСУДИТЬ <span>✳</span></footer><button id="back-top" class="back-top" data-act="top" title="К началу">${icon('up')}</button>`; }
+function shell() { const logged = session().signedIn; return `<header class="site-header"><div class="header-inner"><a class="brand" href="/" data-link aria-label="Постик: главная"><span class="brand-mark">п<span>•</span></span><span class="brand-text">постик<span class="brand-dot">.</span></span></a><nav class="main-nav" aria-label="Навигация">${navigation.map(([url, label]) => `<a href="${url}" data-link class="${location.pathname === url ? 'active' : ''}">${label}</a>`).join('')}</nav><span class="mobile-page-title">${esc(pageTitle())}</span><div class="header-search" id="header-search"><span class="search-icon">${icon('search')}</span><input id="search-input" type="search" placeholder="Поиск публикаций" value="${esc(feedFilters.search)}" aria-label="Поиск публикаций"><span class="search-key">/</span></div><button class="icon-button mobile-search-button" data-act="toggle-search" aria-label="Поиск">${icon('search')}</button>${logged ? `<a class="primary header-write" href="/editor" data-link data-new-draft>${icon('plus')} <span>Написать</span></a>` : ''}<button class="icon-button theme-switch" data-act="theme" aria-label="Сменить тему">${icon(state().theme === 'dark' ? 'sun' : 'moon')}</button>${logged ? `<button class="avatar-button" data-act="account" aria-label="Аккаунт" aria-expanded="false" aria-controls="account-menu">${esc(authorName().slice(0, 1).toUpperCase())}</button>` : `<a href="/login" data-link class="outline header-login">Войти</a>`}<button class="icon-button burger" data-act="menu" aria-label="Меню" aria-controls="mobile-menu" aria-expanded="false">${icon('menu')}</button></div>${logged ? `<div class="account-menu" id="account-menu" hidden><div class="account-menu-head"><strong>${esc(authorName())}</strong><small>Профиль Постика</small></div>${[['/users/' + encodeURIComponent(username(authorName())), 'Мой профиль'], ['/my-posts', 'Мои публикации'], ['/bookmarks', 'Закладки'], ['/offline', 'Офлайн-подборки'], ['/settings', 'Настройки профиля'], ...(isAdmin() ? [['/moderation', 'Администрирование']] : [])].map(([url, title]) => `<a href="${url}" data-link>${title}</a>`).join('')}<button data-act="logout">Выйти из аккаунта ${icon('log')}</button></div>` : ''}</header><div class="mobile-search-panel ${mobileSearch ? 'open' : ''}" id="mobile-search-panel"><input type="search" id="mobile-search-input" placeholder="Найти публикацию" value="${esc(feedFilters.search)}" aria-label="Мобильный поиск"></div><div class="mobile-menu-scrim" data-act="close-menu" hidden aria-hidden="true"></div><nav id="mobile-menu" class="mobile-dropdown" aria-label="Мобильное меню" hidden>${navigation.map(([url, label]) => `<a href="${url}" data-link>${label}</a>`).join('')}${logged ? `<a href="/bookmarks" data-link>Закладки</a><a href="/my-posts" data-link>Мои публикации</a><a href="/offline" data-link>Офлайн-подборки</a><a href="/editor" data-link data-new-draft>Написать публикацию</a>${isAdmin() ? '<a href="/moderation" data-link>Администрирование</a>' : ''}<button data-act="logout">Выйти из аккаунта</button>` : `<a href="/login" data-link>Войти</a><a href="/register" data-link>Зарегистрироваться</a>`}</nav><main id="main" class="main-container" tabindex="-1"></main><footer class="site-footer">ПОСТИК / ЕСТЬ ЧТО ОБСУДИТЬ <span>✳</span></footer><button id="back-top" class="back-top" data-act="top" title="К началу">${icon('up')}</button>`; }
 // Opening navigation must not recreate main (it contains drafts, focus and scroll state).
 let menuScroll = 0;
+function setAccount(open) {
+    accountOpen = open;
+    applyAccountMenu(root,open);
+}
+
 function setMenu(open, restoreFocus = true) {
     if (menuOpen === open) return;
     if (!root.querySelector('#mobile-menu')) return;
     menuOpen = open;
     if (open) {
-        accountOpen = false;
-        root.querySelector('.account-menu')?.remove();
+        setAccount(false);
         mobileSearch = false;
         root.querySelector('.mobile-search-panel')?.classList.remove('open');
     }
@@ -53,6 +58,7 @@ function renderPage() { switch (current.page) {
 } }
 function pageChanged(route) { setMenu(false, false); closeModal(); current = route; accountOpen = false; mobileSearch = false; const commentsRequest = route.page === 'article' ? loadComments(route.id).catch(() => {}) : null; if (route.page === 'editor' && !draft())
     newDraft(); renderAll();
+    if (['following','bookmarks'].includes(route.page)) loadCollection(route.page).catch(()=>{}).then(()=>{if(current===route) refresh();});
     if (route.page === 'home') refreshHome().then(() => { if(current===route) refresh(); });
     if (route.page === 'moderation') { resetAdmin(); loadAdmin(() => { if(current===route) refresh(); }); }
     if (route.page === 'profile') loadProfile(route.name).then(() => { if(current===route) refresh(); });
@@ -77,7 +83,7 @@ function afterPageRender() { if (current.page === 'mine') {
         el.innerHTML = draftList();
 } if (current.page === 'editor')
     initializeEditor(); }
-function renderAll() { setMenu(false, false); document.documentElement.dataset.postikVersion = '14'; document.documentElement.classList.toggle('dark', state().theme === 'dark'); root.innerHTML = shell(); renderContent();
+function renderAll() { setMenu(false, false); accountOpen=false; document.documentElement.dataset.postikVersion = '14'; document.documentElement.classList.toggle('dark', state().theme === 'dark'); root.innerHTML = shell(); renderContent();
     const status = serverStatus();
     if (status && !document.getElementById('api-warning')) {
         document.getElementById('main').insertAdjacentHTML('afterbegin', `<p id="api-warning" class="notice" role="status">${esc(status)}</p>`);
@@ -94,10 +100,21 @@ function navigateTo(href, newPost = false) { setMenu(false, false); if (current.
     saveCurrentDraft(); if (newPost) {
     newDraft();
 } navigate(href); }
-function rerenderPostActions() { if (current.page === 'article')
-    refresh(true);
-else if (['feed', 'following', 'bookmarks', 'mine', 'profile', 'home'].includes(current.page))
-    refresh(true); }
+// Update the affected controls, leaving article DOM, selection and reply drafts untouched.
+function updateSocialControls(act, id, result) {
+    for (const button of document.querySelectorAll(`[data-act="${act}"][data-id]`)) {
+        if (String(button.dataset.id)!==String(id)) continue;
+        if (act==='vote' || act==='comment-vote') {
+            const selected=myVote(id,act==='comment-vote')===Number(button.dataset.dir);
+            button.classList.toggle('chosen',selected);
+            button.setAttribute('aria-pressed',String(selected));
+            if (button.dataset.dir==='1' && button.querySelector('span')) button.querySelector('span').textContent=String(result.score);
+        } else if (act==='bookmark') {
+            button.classList.toggle('bookmarked',bookmarked(id));
+            button.setAttribute('aria-label',bookmarked(id)?'Убрать закладку':'Добавить в закладки');
+        } else if(act==='follow') button.textContent=follows(id)?'Вы подписаны':'Подписаться';
+    }
+}
 async function handleAction(el, e) {
     const act = el.dataset.act, id = el.dataset.id, value = el.dataset.value;
     if (act?.startsWith('admin-')) return adminAction(el, () => { if(current.page==='moderation') refresh(); }, toast, hydrate);
@@ -122,15 +139,14 @@ async function handleAction(el, e) {
                 navigateTo('/users/' + encodeURIComponent(username(authorName())));
             }
             else {
-                accountOpen = !accountOpen;
-                menuOpen = false;
-                renderAll();
+                setAccount(!accountOpen);
             }
             break;
         case 'theme':
             setMenu(false, false);
             update(s => { s.theme = s.theme === 'dark' ? 'light' : 'dark'; });
-            renderAll();
+            document.documentElement.classList.toggle('dark',state().theme==='dark');
+            el.innerHTML=icon(state().theme==='dark'?'sun':'moon');
             break;
         case 'toggle-search':
             setMenu(false, false);
@@ -149,26 +165,23 @@ async function handleAction(el, e) {
                 toast('Вы вышли из аккаунта');
             } catch (error) { toast(error.message); }
             break;
-        case 'vote': {
-            const dir = Number(el.dataset.dir);
-            update(s => { s.votes[id] = Number(s.votes[id] || 0) === dir ? 0 : dir; });
-            rerenderPostActions();
+        case 'vote':
+        case 'bookmark':
+        case 'follow': {
+            const route=current;
+            const kind=({vote:'posts',bookmark:'bookmarks',follow:'follows'})[act];
+            el.disabled=true;
+            try {
+                const result=await changeSocial(kind,id,act==='vote' ? Number(el.dataset.dir) : undefined);
+                if(result) updateSocialControls(act,id,result);
+                if(current===route && ((act==='follow' && route.page==='following') || (act==='bookmark' && route.page==='bookmarks'))) {
+                    await loadCollection(route.page);
+                    if(current===route) refresh();
+                }
+            } catch(error) { toast(error.message); }
+            finally {el.disabled=false;}
             break;
         }
-        case 'bookmark':
-            update(s => { if (s.saved.some(x => String(x) === String(id)))
-                s.saved = s.saved.filter(x => String(x) !== String(id));
-            else
-                s.saved.push(Number(id)); });
-            rerenderPostActions();
-            break;
-        case 'follow':
-            update(s => { const name = el.dataset.name; if (s.following.includes(name))
-                s.following = s.following.filter(n => n !== name);
-            else
-                s.following.push(name); });
-            refresh();
-            break;
         case 'format':
             feedFilters.mode = value;
             refresh();
@@ -223,13 +236,13 @@ async function handleAction(el, e) {
             el.closest('.reply-form-slot').innerHTML = '';
             break;
         case 'comment-vote': {
-            const dir = Number(el.dataset.dir);
-            update(s => { s.commentVotes[id] = Number(s.commentVotes[id] || 0) === dir ? 0 : dir; });
-            if (overlay.innerHTML && overlay.querySelector('.thread-list')) {
-                overlay.querySelector('.thread-list').innerHTML = branchHTML(current.id, overlay.dataset.root);
-            }
-            else
-                refresh();
+            const route=current;
+            el.disabled=true;
+            try {
+                const result=await changeSocial('comments',id,Number(el.dataset.dir));
+                if(result && current===route) updateSocialControls(act,id,result);
+            } catch(error) { toast(error.message); }
+            finally {el.disabled=false;}
             break;
         }
         case 'thread': {
@@ -333,7 +346,7 @@ async function handleAction(el, e) {
         default: break;
     }
 }
-function onClick(e) { const insert = e.target.closest('[data-insert]'); if (insert) {
+function onClick(e) { if(accountOpen && !e.target.closest('.account-menu,.avatar-button')) setAccount(false); const insert = e.target.closest('[data-insert]'); if (insert) {
     e.preventDefault();
     const area = document.getElementById('post-content');
     if (area) {
@@ -358,11 +371,6 @@ function onClick(e) { const insert = e.target.closest('[data-insert]'); if (inse
     e.preventDefault();
     handleAction(btn, e);
     return;
-} if (accountOpen && !e.target.closest('.account-menu,.avatar-button')) {
-    accountOpen = false;
-    const node = document.querySelector('.account-menu');
-    if (node)
-        node.remove();
 } if (mobileSearch && !e.target.closest('.mobile-search-panel,.mobile-search-button')) {
     const field = document.getElementById('mobile-search-input');
     if (!field?.value.trim()) {
@@ -439,10 +447,11 @@ async function onChange(e) { const el = e.target; if (el.dataset.filter) {
     el.files[0].text().then(text => { updateCurrentDraft('content', text); refresh(); toast('Markdown импортирован'); });
     return;
 } if (el.dataset.interest) {
-    const name = el.dataset.interest;
-    update(s => { if (el.checked && !s.interests.includes(name))
-        s.interests.push(name); if (!el.checked)
-        s.interests = s.interests.filter(t => t !== name); });
+    const checked=el.checked;
+    el.disabled=true;
+    try { await changeSocial('interests',el.dataset.interest,checked); }
+    catch(error) { el.checked=!checked; toast(error.message); }
+    finally {el.disabled=false;}
     return;
 } }
 async function onSubmit(e) {
@@ -495,6 +504,7 @@ async function onSubmit(e) {
                     ? await apiRegister({username: String(data.username), email: String(data.email), password: String(data.password)})
                     : await apiLogin({email: String(data.email), password: String(data.password)});
                 setRemoteProfile(user);
+                try { await loadSocial(); } catch(error) { toast(error.message); }
                 renderAll();
                 navigateTo('/');
                 toast(reg ? 'Аккаунт создан' : 'Вход выполнен');
@@ -534,9 +544,9 @@ function onKey(e) { if (e.key === 'Escape') {
     }
     if (menuOpen) { setMenu(false); return; }
     if (accountOpen || mobileSearch) {
-        accountOpen = false;
+        setAccount(false);
         mobileSearch = false;
-        renderAll();
+        root.querySelector('.mobile-search-panel')?.classList.remove('open');
     }
 } if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
     e.preventDefault();

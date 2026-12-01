@@ -30,6 +30,7 @@ class CommentRead(BaseModel):
     author_username: str
     text: str
     created_at: datetime
+    score: int = 0
 
 
 def output(comment: models.Comment) -> CommentRead:
@@ -41,6 +42,7 @@ def output(comment: models.Comment) -> CommentRead:
         author_username=comment.author.username,
         text=comment.text,
         created_at=comment.created_at,
+        score=comment.score,
     )
 
 

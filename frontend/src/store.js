@@ -23,6 +23,64 @@ for (const key of ['votes', 'commentVotes'])
 if (!data.myProfile || typeof data.myProfile !== 'object')
     data.myProfile = defaults().myProfile;
 let auth = { signedIn: false, name: '', user: null };
+const emptySocial = () => ({ following:[], saved:[], interests:[], votes:{}, comment_votes:{} });
+let social = emptySocial(), socialReady = false, socialEpoch = 0;
+const collections = {following:[],bookmarks:[]};
+const collectionErrors = {};
+export const collectionError = name => collectionErrors[name] || '';
+export const collectionPosts = name => collections[name] || [];
+export const follows = id => social.following.includes(Number(id));
+export const bookmarked = id => social.saved.includes(Number(id));
+export const interested = id => social.interests.includes(Number(id));
+export const myVote = (id, comment=false) => Number((comment ? social.comment_votes : social.votes)[id] || 0);
+export async function loadSocial() {
+    const epoch = ++socialEpoch;
+    socialReady = false;
+    if (!auth.user) { social=emptySocial(); return; }
+    const result = await request('/social/me');
+    if (epoch !== socialEpoch) return;
+    social = result;
+    socialReady = true;
+}
+export async function loadCollection(name) {
+    const uid = auth.user?.id, epoch=socialEpoch;
+    collectionErrors[name] = '';
+    if (!uid) { collections[name]=[]; return; }
+    try {
+        const rows = await listPosts({collection:name,limit:100});
+        if (epoch===socialEpoch && auth.user?.id===uid) collections[name]=rows.map(mapServerPost);
+    } catch (error) {
+        if (epoch===socialEpoch) { collections[name]=[]; collectionErrors[name]=error.message; }
+        throw error;
+    }
+}
+let socialPending = false;
+export async function changeSocial(kind, id, desired) {
+    if (!auth.user) throw new Error('Войдите в аккаунт');
+    if (socialPending) throw new Error('Подождите завершения запроса');
+    socialPending = true;
+    try {
+        if (!socialReady) await loadSocial();
+        const epoch=socialEpoch, uid=auth.user?.id;
+        if (!uid || !socialReady) throw new Error('Не удалось загрузить настройки аккаунта');
+        id=Number(id);
+        const isVote=kind==='posts' || kind==='comments';
+        const field=({follows:'following',bookmarks:'saved',interests:'interests',posts:'votes',comments:'comment_votes'})[kind];
+        const value=isVote ? (myVote(id,kind==='comments')===desired ? 0 : desired) : (desired ?? !social[field].includes(id));
+        const result=await request(`/social/${kind}/${id}${isVote?'/vote':''}`,{method:'PUT',body:isVote?{value}:{enabled:value}});
+        if (epoch!==socialEpoch || auth.user?.id!==uid) return;
+        if (isVote) {
+            social[field][id]=result.value;
+            const rows=kind==='posts' ? allCachedPosts() : [...remoteComments.values()].flat();
+            for (const row of rows) if (Number(row.id)===id) row.score=result.score;
+        } else {
+            social[field]=social[field].filter(x=>x!==id);
+            if(result.enabled) social[field].push(id);
+        }
+        return result;
+    } finally { socialPending=false; }
+}
+
 let remotePosts = [];
 let remoteTopics = [];
 let serverError = '';
@@ -51,7 +109,15 @@ catch {
     return false;
 } };
 export const update = (fn) => { fn(data); return save(); };
-export const updateSession = (value) => { auth = { ...auth, ...value }; };
+export const updateSession = (value) => {
+    const next={...auth,...value};
+    if (next.user?.id !== auth.user?.id) {
+        socialEpoch++; social=emptySocial(); socialReady=false;
+        collections.following=[]; collections.bookmarks=[];
+        delete collectionErrors.following; delete collectionErrors.bookmarks;
+    }
+    auth=next;
+};
 export const posts = () => [...remotePosts];
 export const postById = (id) => posts().find(p => String(p.id) === String(id));
 // Legacy local comments are deliberately not imported or attributed to a server user.
@@ -62,9 +128,10 @@ export const commentsStatus = postId => commentStatuses.get(String(postId)) || '
 export const commentCount = postId => commentsStatus(postId) === 'ready'
     ? comments(postId).length : Number(postById(postId)?.commentsCount || 0);
 const mapComment = c => ({ id:c.id, post:c.post_id, parent:c.parent_id, author:c.author_username,
-    text:c.text, age:new Date(c.created_at).toLocaleString('ru-RU'), score:0 });
+    text:c.text, age:new Date(c.created_at).toLocaleString('ru-RU'), score:Number(c.score || 0) });
+function allCachedPosts() { return [...remotePosts, ...popular, ...collections.following, ...collections.bookmarks, ...Array.from(profiles.values()).flatMap(x=>x.posts || [])]; }
 function updateCommentCount(postId, count) {
-    for (const p of [...remotePosts, ...popular, ...Array.from(profiles.values()).flatMap(x=>x.posts || [])])
+    for (const p of allCachedPosts())
         if (String(p.id) === String(postId)) p.commentsCount = count;
 }
 export async function loadComments(postId) {
@@ -115,6 +182,7 @@ export function mapServerPost(p) {
     const names = p.topic_names || p.topic_ids.map(id => remoteTopics.find(t => t.id === id)?.name).filter(Boolean);
     return {
         id: p.id, author_id: p.author_id, author: p.author_username,
+        authorBio:p.author_bio, authorCity:p.author_city, authorSite:p.author_other_site,
         initials: p.author_username.slice(0, 2).toUpperCase(), color: '#e5dcd3',
         title: p.title, excerpt: p.summary || '', content: p.content_md,
         kind: p.format, format: p.format, topic: names[0] || '', topics: names,
@@ -122,7 +190,7 @@ export function mapServerPost(p) {
         isServer: true, createdAt: new Date(p.published_at).getTime(),
         minutes: Math.max(1, Math.ceil(p.content_md.split(/\s+/).length / 180)),
         time: new Date(p.published_at).toLocaleDateString('ru-RU'),
-        views: p.views_count, commentsCount: p.comments_count || 0, score: 0,
+        views: p.views_count, commentsCount: p.comments_count || 0, score: Number(p.score || 0),
     };
 }
 export function rememberPost(p) {
@@ -152,10 +220,14 @@ export async function hydrate() {
     remoteTags = tagsResult.status === 'fulfilled' ? tagsResult.value : [];
     popular = popularResult.status === 'fulfilled' ? popularResult.value.map(mapServerPost) : [];
     profiles.clear();
+    try { await loadSocial(); } catch { socialReady=false; }
     serverError = topicResult.status === 'rejected' || postResult.status === 'rejected'
         ? 'Сервер API недоступен. Запусти FastAPI и проверь /api/health.' : '';
 }
 export function setRemoteProfile(user) {
     updateSession({signedIn: true, user, name: user.username});
-    update(s => { s.myProfile.bio = user.bio || ''; s.myProfile.displayName = user.username; });
+    // Profile values come only from the authenticated API response.
+    for (const p of allCachedPosts()) if (Number(p.author_id)===Number(user.id)) {
+        p.author=user.username; p.authorBio=user.bio; p.authorCity=user.city; p.authorSite=user.other_site;
+    }
 }

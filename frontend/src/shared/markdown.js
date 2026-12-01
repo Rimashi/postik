@@ -60,3 +60,14 @@ export function markdownToHtml(markdown) { const lines = String(markdown || '').
 } flush(); if (list)
     html += '</ul>'; if (code)
     html += '</code></pre>'; return html; }
+
+// The headings are extracted from our escaped renderer, not from raw Markdown.
+export function markdownWithHeadings(markdown) {
+    const headings=[];
+    const html=markdownToHtml(markdown).replace(/<h([1-4])>([\s\S]*?)<\/h\1>/g, (_,level,inner)=>{
+        const anchor=`chapter-${headings.length}`;
+        headings.push({anchor,label:inner.replace(/<[^>]*>/g,'')});
+        return `<h${level} id="${anchor}">${inner}</h${level}>`;
+    });
+    return {html,headings};
+}

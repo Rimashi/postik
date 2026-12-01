@@ -31,6 +31,7 @@ from .database import engine, get_db
 from .media import router as media_router
 from .admin import router as admin_router
 from .comments import router as comments_router
+from .social import router as social_router
 from .schemas import (
     PostCreate,
     PostRead,
@@ -57,6 +58,7 @@ app = FastAPI(title="Постик API", version="0.2.0", lifespan=lifespan)
 app.include_router(media_router)
 app.include_router(admin_router)
 app.include_router(comments_router)
+app.include_router(social_router)
 
 
 def post_output(post: models.Post) -> PostRead:
@@ -66,6 +68,10 @@ def post_output(post: models.Post) -> PostRead:
             "id": post.id,
             "author_id": post.author_id,
             "author_username": post.author.username,
+            "author_bio": post.author.bio,
+            "author_city": post.author.city,
+            "author_other_site": post.author.other_site,
+            "score": post.score,
             "parent_id": post.parent_id,
             "title": post.title,
             "summary": post.summary,
@@ -229,7 +235,7 @@ def top_authors(db: Session = Depends(get_db)):
     views = func.coalesce(func.sum(models.Post.views_count), 0)
     count = func.count(models.Post.id)
     rows = db.execute(
-        select(models.User.username, models.User.bio, count, views)
+        select(models.User.id, models.User.username, models.User.bio, count, views)
         .join(models.Post, models.Post.author_id == models.User.id)
         .where(models.User.is_active.is_(True), models.Post.is_hidden.is_(False))
         .group_by(models.User.id, models.User.username, models.User.bio)
@@ -237,8 +243,8 @@ def top_authors(db: Session = Depends(get_db)):
         .limit(5)
     )
     return [
-        {"username": name, "bio": bio, "posts_count": n, "views_count": v}
-        for name, bio, n, v in rows
+        {"id": uid, "username": name, "bio": bio, "posts_count": n, "views_count": v}
+        for uid, name, bio, n, v in rows
     ]
 
 
@@ -285,6 +291,8 @@ def count_posts(db: Session = Depends(get_db)):
 
 @app.get("/api/v1/posts", response_model=list[PostRead])
 def list_posts(
+    request: Request,
+    collection: Literal["following", "bookmarks"] | None = None,
     limit: int = 20,
     offset: int = 0,
     author: str | None = None,
@@ -294,10 +302,30 @@ def list_posts(
     if not 1 <= limit <= 100 or offset < 0:
         raise HTTPException(422, "Неверные параметры пагинации")
     stmt = select(models.Post).where(models.Post.is_hidden.is_(False))
+    if collection is not None:
+        viewer, _ = current_identity(request, db)
+        if collection == "following":
+            stmt = (
+                stmt.where(
+                    models.Post.author_id.in_(
+                        select(models.user_follows.c.author_id).where(
+                            models.user_follows.c.user_id == viewer.id
+                        )
+                    )
+                )
+                .join(models.User, models.Post.author_id == models.User.id)
+                .where(models.User.is_active.is_(True))
+            )
+        else:
+            stmt = stmt.where(
+                models.Post.id.in_(
+                    select(models.post_bookmarks.c.post_id).where(
+                        models.post_bookmarks.c.user_id == viewer.id
+                    )
+                )
+            )
     if author:
-        stmt = stmt.join(models.User, models.Post.author_id == models.User.id).where(
-            models.User.username == author.lower()
-        )
+        stmt = stmt.where(models.Post.author.has(models.User.username == author.lower()))
     order = [models.Post.published_at.desc(), models.Post.id.desc()]
     if sort == "popular":
         order.insert(0, models.Post.views_count.desc())
