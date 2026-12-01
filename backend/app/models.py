@@ -83,6 +83,10 @@ class Post(Base):
     published_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
     )
+    edit_revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="1")
+    coauthors: Mapped[list["PostCoauthor"]] = relationship(
+        passive_deletes=True, order_by="PostCoauthor.user_id"
+    )
     author: Mapped[User] = relationship(back_populates="posts", foreign_keys=[author_id])
     parent: Mapped["Post | None"] = relationship(remote_side=[id], back_populates="children")
     children: Mapped[list["Post"]] = relationship(back_populates="parent", passive_deletes=True)
@@ -247,3 +251,21 @@ Comment.score = column_property(
     .correlate_except(comment_votes)
     .scalar_subquery()
 )
+
+
+class PostCoauthor(Base):
+    __tablename__ = "post_coauthors"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'accepted')", name="ck_post_coauthors_status"),
+    )
+    post_id: Mapped[int] = mapped_column(
+        ForeignKey("posts.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    user: Mapped[User] = relationship()

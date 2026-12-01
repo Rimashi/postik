@@ -304,3 +304,16 @@
 }
 
 .article-prose :is(h1,h2,h3,h4)[id], .comments-section[id], .comment[id] { scroll-margin-top: 85px; }
+
+.reader-side .aside-panel .author-meta {
+  margin:4px 0;
+  font-size:12px;
+  color:var(--text);
+  overflow-wrap:anywhere
+}
+.author-meta span {
+  color:var(--muted)
+}
+.article-top {flex-wrap:wrap}
+.article-top .author-group {flex:1 1 200px}
+.article-top .author-group .author-date {white-space:normal}

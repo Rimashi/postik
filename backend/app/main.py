@@ -32,6 +32,7 @@ from .media import router as media_router
 from .admin import router as admin_router
 from .comments import router as comments_router
 from .social import router as social_router
+from .coauthors import router as coauthors_router, invite_users
 from .schemas import (
     PostCreate,
     PostRead,
@@ -59,6 +60,7 @@ app.include_router(media_router)
 app.include_router(admin_router)
 app.include_router(comments_router)
 app.include_router(social_router)
+app.include_router(coauthors_router)
 
 
 def post_output(post: models.Post) -> PostRead:
@@ -68,6 +70,12 @@ def post_output(post: models.Post) -> PostRead:
             "id": post.id,
             "author_id": post.author_id,
             "author_username": post.author.username,
+            "coauthors": [
+                {"id": c.user_id, "username": c.user.username}
+                for c in post.coauthors
+                if c.status == "accepted"
+            ],
+            "edit_revision": post.edit_revision,
             "author_bio": post.author.bio,
             "author_city": post.author.city,
             "author_other_site": post.author.other_site,
@@ -95,6 +103,7 @@ def with_relations(stmt):
         selectinload(models.Post.author),
         selectinload(models.Post.topics),
         selectinload(models.Post.tags),
+        selectinload(models.Post.coauthors).selectinload(models.PostCoauthor.user),
     )
 
 
@@ -234,9 +243,20 @@ def update_me(
 def top_authors(db: Session = Depends(get_db)):
     views = func.coalesce(func.sum(models.Post.views_count), 0)
     count = func.count(models.Post.id)
+    # Each accepted author receives credit for a shared publication, once per person.
+    attribution = (
+        select(models.Post.id.label("post_id"), models.Post.author_id.label("user_id"))
+        .union(
+            select(models.PostCoauthor.post_id, models.PostCoauthor.user_id).where(
+                models.PostCoauthor.status == "accepted"
+            )
+        )
+        .subquery()
+    )
     rows = db.execute(
         select(models.User.id, models.User.username, models.User.bio, count, views)
-        .join(models.Post, models.Post.author_id == models.User.id)
+        .join(attribution, attribution.c.user_id == models.User.id)
+        .join(models.Post, models.Post.id == attribution.c.post_id)
         .where(models.User.is_active.is_(True), models.Post.is_hidden.is_(False))
         .group_by(models.User.id, models.User.username, models.User.bio)
         .order_by(views.desc(), count.desc(), models.User.id)
@@ -292,7 +312,7 @@ def count_posts(db: Session = Depends(get_db)):
 @app.get("/api/v1/posts", response_model=list[PostRead])
 def list_posts(
     request: Request,
-    collection: Literal["following", "bookmarks"] | None = None,
+    collection: Literal["following", "bookmarks", "mine"] | None = None,
     limit: int = 20,
     offset: int = 0,
     author: str | None = None,
@@ -312,9 +332,25 @@ def list_posts(
                             models.user_follows.c.user_id == viewer.id
                         )
                     )
+                    | models.Post.coauthors.any(
+                        (models.PostCoauthor.status == "accepted")
+                        & models.PostCoauthor.user_id.in_(
+                            select(models.user_follows.c.author_id).where(
+                                models.user_follows.c.user_id == viewer.id
+                            )
+                        )
+                    )
                 )
                 .join(models.User, models.Post.author_id == models.User.id)
                 .where(models.User.is_active.is_(True))
+            )
+        elif collection == "mine":
+            stmt = stmt.where(
+                (models.Post.author_id == viewer.id)
+                | models.Post.coauthors.any(
+                    (models.PostCoauthor.status == "accepted")
+                    & (models.PostCoauthor.user_id == viewer.id)
+                )
             )
         else:
             stmt = stmt.where(
@@ -325,7 +361,13 @@ def list_posts(
                 )
             )
     if author:
-        stmt = stmt.where(models.Post.author.has(models.User.username == author.lower()))
+        stmt = stmt.where(
+            models.Post.author.has(models.User.username == author.lower())
+            | models.Post.coauthors.any(
+                (models.PostCoauthor.status == "accepted")
+                & models.PostCoauthor.user.has(models.User.username == author.lower())
+            )
+        )
     order = [models.Post.published_at.desc(), models.Post.id.desc()]
     if sort == "popular":
         order.insert(0, models.Post.views_count.desc())
@@ -407,6 +449,7 @@ def create_post(
         )
         db.add(post)
         db.flush()
+        invite_users(db, post, data.coauthor_names)
         result = post_output(
             db.scalar(with_relations(select(models.Post).where(models.Post.id == post.id)))
         )
@@ -426,14 +469,27 @@ def patch_post(
 ):
     post = db.scalar(
         with_relations(
-            select(models.Post).where(models.Post.id == post_id, models.Post.is_hidden.is_(False))
+            select(models.Post)
+            .where(models.Post.id == post_id, models.Post.is_hidden.is_(False))
+            .with_for_update()
         )
     )
     if post is None:
         raise HTTPException(404, "Публикация не найдена")
-    if post.author_id != user.id:
-        raise HTTPException(403, "Можно редактировать только свои публикации")
     changes = data.model_dump(exclude_unset=True)
+    revision = changes.pop("edit_revision", None)
+    if post.author_id != user.id:
+        member = db.get(models.PostCoauthor, (post.id, user.id))
+        if not member or member.status != "accepted":
+            raise HTTPException(403, "Нет прав редактирования")
+        if set(changes) - {"content_md"}:
+            raise HTTPException(403, "Соавтор может изменять только текст")
+        if revision is None:
+            raise HTTPException(422, "Необходима версия текста")
+    if revision is not None and revision != post.edit_revision:
+        raise HTTPException(409, "Текст изменился. Откройте свежую версию перед сохранением")
+    if changes:
+        post.edit_revision += 1
     for field in ("title", "content_md", "format"):
         if field in changes and changes[field] is None:
             raise HTTPException(422, f"{field} не может быть null")

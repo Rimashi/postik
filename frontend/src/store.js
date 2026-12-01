@@ -25,7 +25,7 @@ if (!data.myProfile || typeof data.myProfile !== 'object')
 let auth = { signedIn: false, name: '', user: null };
 const emptySocial = () => ({ following:[], saved:[], interests:[], votes:{}, comment_votes:{} });
 let social = emptySocial(), socialReady = false, socialEpoch = 0;
-const collections = {following:[],bookmarks:[]};
+const collections = {following:[],bookmarks:[],mine:[]};
 const collectionErrors = {};
 export const collectionError = name => collectionErrors[name] || '';
 export const collectionPosts = name => collections[name] || [];
@@ -98,7 +98,7 @@ export async function loadProfile(name) {
     try { const [user, items] = await Promise.all([getProfile(name), listPosts({author:name, limit:100})]); profiles.set(name,{user, posts:items.map(mapServerPost)}); }
     catch(e) { profiles.set(name,{error:e.message}); }
 }
-export function forgetPost(id) { remotePosts=remotePosts.filter(p=>String(p.id)!==String(id)); popular=popular.filter(p=>String(p.id)!==String(id)); }
+export function forgetPost(id) { remotePosts=remotePosts.filter(p=>String(p.id)!==String(id)); popular=popular.filter(p=>String(p.id)!==String(id)); for (const key of Object.keys(collections)) collections[key]=collections[key].filter(p=>String(p.id)!==String(id)); }
 export const state = () => data;
 export const session = () => auth;
 export const save = () => { try {
@@ -113,8 +113,8 @@ export const updateSession = (value) => {
     const next={...auth,...value};
     if (next.user?.id !== auth.user?.id) {
         socialEpoch++; social=emptySocial(); socialReady=false;
-        collections.following=[]; collections.bookmarks=[];
-        delete collectionErrors.following; delete collectionErrors.bookmarks;
+        collections.following=[]; collections.bookmarks=[]; collections.mine=[];
+        delete collectionErrors.following; delete collectionErrors.bookmarks; delete collectionErrors.mine;
     }
     auth=next;
 };
@@ -129,7 +129,7 @@ export const commentCount = postId => commentsStatus(postId) === 'ready'
     ? comments(postId).length : Number(postById(postId)?.commentsCount || 0);
 const mapComment = c => ({ id:c.id, post:c.post_id, parent:c.parent_id, author:c.author_username,
     text:c.text, age:new Date(c.created_at).toLocaleString('ru-RU'), score:Number(c.score || 0) });
-function allCachedPosts() { return [...remotePosts, ...popular, ...collections.following, ...collections.bookmarks, ...Array.from(profiles.values()).flatMap(x=>x.posts || [])]; }
+function allCachedPosts() { return [...remotePosts, ...popular, ...collections.following, ...collections.bookmarks, ...collections.mine, ...Array.from(profiles.values()).flatMap(x=>x.posts || [])]; }
 function updateCommentCount(postId, count) {
     for (const p of allCachedPosts())
         if (String(p.id) === String(postId)) p.commentsCount = count;
@@ -160,6 +160,7 @@ export const authorName = () => auth.user?.username || auth.name || '';
 export const topicId = name => remoteTopics.find(t => t.name === name)?.id;
 export const serverStatus = () => serverError;
 export const isOwn = p => !!auth.user && Number(p?.author_id) === Number(auth.user.id);
+export const canEdit = p => isOwn(p) || (!!auth.user && (p?.coauthors || []).some(c => Number(c.id) === Number(auth.user.id)));
 export const isOffline = id => data.offlineCollections.some(g => g.items?.some(p => String(p.id) === String(id)));
 export function toggleOffline(post) { if (!post)
     return false; const exists = isOffline(post.id); update(s => { if (exists) {
@@ -182,6 +183,7 @@ export function mapServerPost(p) {
     const names = p.topic_names || p.topic_ids.map(id => remoteTopics.find(t => t.id === id)?.name).filter(Boolean);
     return {
         id: p.id, author_id: p.author_id, author: p.author_username,
+        coauthors: p.coauthors || [], editRevision: p.edit_revision || 1,
         authorBio:p.author_bio, authorCity:p.author_city, authorSite:p.author_other_site,
         initials: p.author_username.slice(0, 2).toUpperCase(), color: '#e5dcd3',
         title: p.title, excerpt: p.summary || '', content: p.content_md,
@@ -196,6 +198,8 @@ export function mapServerPost(p) {
 export function rememberPost(p) {
     const mapped = mapServerPost(p);
     remotePosts = [mapped, ...remotePosts.filter(row => String(row.id) !== String(p.id))];
+    collections.mine = collections.mine.filter(row=>String(row.id)!==String(p.id));
+    if (canEdit(mapped)) collections.mine.unshift(mapped);
     popular = [mapped, ...popular.filter(row=>String(row.id)!==String(p.id))].sort((a,b)=>(b.views||0)-(a.views||0)||(b.createdAt||0)-(a.createdAt||0)).slice(0,5);
     return mapped;
 }

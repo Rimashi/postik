@@ -60,10 +60,12 @@ class PostCreate(BaseModel):
     topic_ids: list[int] = Field(min_length=1, max_length=3)
     tag_names: list[str] = Field(default_factory=list, max_length=5)
     parent_id: int | None = None
+    coauthor_names: list[Username] = Field(default_factory=list, max_length=5)
     # author_id, created_at, updated_at устанавливаются сервером, а не клиентом.
 
 
 class PostUpdate(BaseModel):
+    edit_revision: int | None = Field(default=None, ge=1)
     title: str | None = Field(default=None, min_length=3, max_length=200)
     summary: str | None = Field(default=None, max_length=500)
     content_md: str | None = Field(default=None, min_length=1)
@@ -71,6 +73,11 @@ class PostUpdate(BaseModel):
     cover_url: str | None = None
     topic_ids: list[int] | None = Field(default=None, min_length=1, max_length=3)
     tag_names: list[str] | None = Field(default=None, max_length=5)
+
+
+class CoauthorRead(BaseModel):
+    id: int
+    username: str
 
 
 class PostRead(BaseModel):
@@ -88,6 +95,8 @@ class PostRead(BaseModel):
     views_count: int = 0
     comments_count: int = 0
     author_username: str
+    coauthors: list[CoauthorRead] = Field(default_factory=list)
+    edit_revision: int = 1
     author_bio: str | None = None
     author_city: str | None = None
     author_other_site: str | None = None

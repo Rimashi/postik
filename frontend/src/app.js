@@ -1,8 +1,11 @@
+import { listInvitations, listMembers, inviteAuthor, decideInvitation, removeMember, renderInvitations, memberPanel } from './pages/coauthors.js';
+import { updatePost } from './api/posts.js';
 import { getPost as apiGetPost } from './api/posts.js';
 import { uploadImage } from './api/media.js';
 import { applyMobileMenu } from './shared/mobile-menu.js';
 import { applyAccountMenu } from './shared/account-menu.js';
 let mediaPending = false;
+let invitations = null, invitationError = '';
 import { login as apiLogin, register as apiRegister, logout as apiLogout } from './api/auth.js';
 import { updateProfile as apiUpdateProfile } from './api/users.js';
 /** Координатор приложения. Страницы чистые: render → строка HTML, действия → единая диспетчеризация. */
@@ -20,7 +23,7 @@ import { hydrate, forgetPost, loadProfile, refreshHome, loadSocial, loadCollecti
 let current = { page: 'home' }, menuOpen = false, accountOpen = false, mobileSearch = false, toastTimer, modalCallback = null;
 const root = document.getElementById('app'), overlay = document.getElementById('overlay-root');
 const navigation = [['/', 'Главная'], ['/posts', 'Публикации'], ['/following', 'Подписки']];
-function shell() { const logged = session().signedIn; return `<header class="site-header"><div class="header-inner"><a class="brand" href="/" data-link aria-label="Постик: главная"><span class="brand-mark">п<span>•</span></span><span class="brand-text">постик<span class="brand-dot">.</span></span></a><nav class="main-nav" aria-label="Навигация">${navigation.map(([url, label]) => `<a href="${url}" data-link class="${location.pathname === url ? 'active' : ''}">${label}</a>`).join('')}</nav><span class="mobile-page-title">${esc(pageTitle())}</span><div class="header-search" id="header-search"><span class="search-icon">${icon('search')}</span><input id="search-input" type="search" placeholder="Поиск публикаций" value="${esc(feedFilters.search)}" aria-label="Поиск публикаций"><span class="search-key">/</span></div><button class="icon-button mobile-search-button" data-act="toggle-search" aria-label="Поиск">${icon('search')}</button>${logged ? `<a class="primary header-write" href="/editor" data-link data-new-draft>${icon('plus')} <span>Написать</span></a>` : ''}<button class="icon-button theme-switch" data-act="theme" aria-label="Сменить тему">${icon(state().theme === 'dark' ? 'sun' : 'moon')}</button>${logged ? `<button class="avatar-button" data-act="account" aria-label="Аккаунт" aria-expanded="false" aria-controls="account-menu">${esc(authorName().slice(0, 1).toUpperCase())}</button>` : `<a href="/login" data-link class="outline header-login">Войти</a>`}<button class="icon-button burger" data-act="menu" aria-label="Меню" aria-controls="mobile-menu" aria-expanded="false">${icon('menu')}</button></div>${logged ? `<div class="account-menu" id="account-menu" hidden><div class="account-menu-head"><strong>${esc(authorName())}</strong><small>Профиль Постика</small></div>${[['/users/' + encodeURIComponent(username(authorName())), 'Мой профиль'], ['/my-posts', 'Мои публикации'], ['/bookmarks', 'Закладки'], ['/offline', 'Офлайн-подборки'], ['/settings', 'Настройки профиля'], ...(isAdmin() ? [['/moderation', 'Администрирование']] : [])].map(([url, title]) => `<a href="${url}" data-link>${title}</a>`).join('')}<button data-act="logout">Выйти из аккаунта ${icon('log')}</button></div>` : ''}</header><div class="mobile-search-panel ${mobileSearch ? 'open' : ''}" id="mobile-search-panel"><input type="search" id="mobile-search-input" placeholder="Найти публикацию" value="${esc(feedFilters.search)}" aria-label="Мобильный поиск"></div><div class="mobile-menu-scrim" data-act="close-menu" hidden aria-hidden="true"></div><nav id="mobile-menu" class="mobile-dropdown" aria-label="Мобильное меню" hidden>${navigation.map(([url, label]) => `<a href="${url}" data-link>${label}</a>`).join('')}${logged ? `<a href="/bookmarks" data-link>Закладки</a><a href="/my-posts" data-link>Мои публикации</a><a href="/offline" data-link>Офлайн-подборки</a><a href="/editor" data-link data-new-draft>Написать публикацию</a>${isAdmin() ? '<a href="/moderation" data-link>Администрирование</a>' : ''}<button data-act="logout">Выйти из аккаунта</button>` : `<a href="/login" data-link>Войти</a><a href="/register" data-link>Зарегистрироваться</a>`}</nav><main id="main" class="main-container" tabindex="-1"></main><footer class="site-footer">ПОСТИК / ЕСТЬ ЧТО ОБСУДИТЬ <span>✳</span></footer><button id="back-top" class="back-top" data-act="top" title="К началу">${icon('up')}</button>`; }
+function shell() { const logged = session().signedIn; return `<header class="site-header"><div class="header-inner"><a class="brand" href="/" data-link aria-label="Постик: главная"><span class="brand-mark">п<span>•</span></span><span class="brand-text">постик<span class="brand-dot">.</span></span></a><nav class="main-nav" aria-label="Навигация">${navigation.map(([url, label]) => `<a href="${url}" data-link class="${location.pathname === url ? 'active' : ''}">${label}</a>`).join('')}</nav><span class="mobile-page-title">${esc(pageTitle())}</span><div class="header-search" id="header-search"><span class="search-icon">${icon('search')}</span><input id="search-input" type="search" placeholder="Поиск публикаций" value="${esc(feedFilters.search)}" aria-label="Поиск публикаций"><span class="search-key">/</span></div><button class="icon-button mobile-search-button" data-act="toggle-search" aria-label="Поиск">${icon('search')}</button>${logged ? `<a class="primary header-write" href="/editor" data-link data-new-draft>${icon('plus')} <span>Написать</span></a>` : ''}<button class="icon-button theme-switch" data-act="theme" aria-label="Сменить тему">${icon(state().theme === 'dark' ? 'sun' : 'moon')}</button>${logged ? `<button class="avatar-button" data-act="account" aria-label="Аккаунт" aria-expanded="false" aria-controls="account-menu">${esc(authorName().slice(0, 1).toUpperCase())}</button>` : `<a href="/login" data-link class="outline header-login">Войти</a>`}<button class="icon-button burger" data-act="menu" aria-label="Меню" aria-controls="mobile-menu" aria-expanded="false">${icon('menu')}</button></div>${logged ? `<div class="account-menu" id="account-menu" hidden><div class="account-menu-head"><strong>${esc(authorName())}</strong><small>Профиль Постика</small></div>${[['/users/' + encodeURIComponent(username(authorName())), 'Мой профиль'], ['/my-posts', 'Мои публикации'], ['/coauthorship', 'Соавторство'], ['/bookmarks', 'Закладки'], ['/offline', 'Офлайн-подборки'], ['/settings', 'Настройки профиля'], ...(isAdmin() ? [['/moderation', 'Администрирование']] : [])].map(([url, title]) => `<a href="${url}" data-link>${title}</a>`).join('')}<button data-act="logout">Выйти из аккаунта ${icon('log')}</button></div>` : ''}</header><div class="mobile-search-panel ${mobileSearch ? 'open' : ''}" id="mobile-search-panel"><input type="search" id="mobile-search-input" placeholder="Найти публикацию" value="${esc(feedFilters.search)}" aria-label="Мобильный поиск"></div><div class="mobile-menu-scrim" data-act="close-menu" hidden aria-hidden="true"></div><nav id="mobile-menu" class="mobile-dropdown" aria-label="Мобильное меню" hidden>${navigation.map(([url, label]) => `<a href="${url}" data-link>${label}</a>`).join('')}${logged ? `<a href="/bookmarks" data-link>Закладки</a><a href="/my-posts" data-link>Мои публикации</a><a href="/coauthorship" data-link>Соавторство</a><a href="/offline" data-link>Офлайн-подборки</a><a href="/editor" data-link data-new-draft>Написать публикацию</a>${isAdmin() ? '<a href="/moderation" data-link>Администрирование</a>' : ''}<button data-act="logout">Выйти из аккаунта</button>` : `<a href="/login" data-link>Войти</a><a href="/register" data-link>Зарегистрироваться</a>`}</nav><main id="main" class="main-container" tabindex="-1"></main><footer class="site-footer">ПОСТИК / ЕСТЬ ЧТО ОБСУДИТЬ <span>✳</span></footer><button id="back-top" class="back-top" data-act="top" title="К началу">${icon('up')}</button>`; }
 // Opening navigation must not recreate main (it contains drafts, focus and scroll state).
 let menuScroll = 0;
 function setAccount(open) {
@@ -39,7 +42,7 @@ function setMenu(open, restoreFocus = true) {
     }
     menuScroll = applyMobileMenu(root, open, menuScroll, restoreFocus);
 }
-function pageTitle() { return ({ home: 'Главная', feed: 'Публикации', following: 'Подписки', bookmarks: 'Закладки', mine: 'Мои публикации', offline: 'Офлайн', editor: 'Редактор', login: 'Вход', register: 'Регистрация', settings: 'Настройки', article: 'Статья', profile: 'Профиль', moderation: 'Администрирование' })[current.page] || 'Постик'; }
+function pageTitle() { return ({ home: 'Главная', feed: 'Публикации', following: 'Подписки', bookmarks: 'Закладки', mine: 'Мои публикации', offline: 'Офлайн', editor: 'Редактор', login: 'Вход', register: 'Регистрация', settings: 'Настройки', coauthorship: 'Соавторство', article: 'Статья', profile: 'Профиль', moderation: 'Администрирование' })[current.page] || 'Постик'; }
 function renderPage() { switch (current.page) {
     case 'home': return renderHome();
     case 'feed':
@@ -51,16 +54,18 @@ function renderPage() { switch (current.page) {
     case 'offline': return renderLibrary();
     case 'profile': return profilePage(current.name);
     case 'settings': return settingsPage();
+    case 'coauthorship': return renderInvitations(invitations, invitationError);
     case 'login':
     case 'register': return authPage(current.page);
     case 'moderation': return renderAdmin();
     default: return '<div class="empty"><h1>Страница не найдена</h1><a href="/" data-link>На главную</a></div>';
 } }
-function pageChanged(route) { setMenu(false, false); closeModal(); current = route; accountOpen = false; mobileSearch = false; const commentsRequest = route.page === 'article' ? loadComments(route.id).catch(() => {}) : null; if (route.page === 'editor' && !draft())
+function pageChanged(route) { setMenu(false, false); closeModal(); current = route; if(route.page === 'coauthorship') { invitations=null; invitationError=''; } accountOpen = false; mobileSearch = false; const commentsRequest = route.page === 'article' ? loadComments(route.id).catch(() => {}) : null; if (route.page === 'editor' && !draft())
     newDraft(); renderAll();
-    if (['following','bookmarks'].includes(route.page)) loadCollection(route.page).catch(()=>{}).then(()=>{if(current===route) refresh();});
+    if (['following','bookmarks','mine'].includes(route.page)) loadCollection(route.page).catch(()=>{}).then(()=>{if(current===route) refresh();});
     if (route.page === 'home') refreshHome().then(() => { if(current===route) refresh(); });
     if (route.page === 'moderation') { resetAdmin(); loadAdmin(() => { if(current===route) refresh(); }); }
+    if (route.page === 'coauthorship' && session().signedIn) refreshInvitations(route);
     if (route.page === 'profile') loadProfile(route.name).then(() => { if(current===route) refresh(); });
     if (route.page === 'article') {
         // Подгружаем статью по прямой ссылке и увеличиваем серверный счётчик просмотров.
@@ -115,10 +120,44 @@ function updateSocialControls(act, id, result) {
         } else if(act==='follow') button.textContent=follows(id)?'Вы подписаны':'Подписаться';
     }
 }
+async function refreshInvitations(route=current) {
+    const uid=session().user?.id;
+    try { const rows=await listInvitations(); if (current!==route || uid!==session().user?.id) return; invitations=rows; invitationError=''; }
+    catch(error) { if (current!==route || uid!==session().user?.id) return; invitationError=error.message; }
+    refresh();
+}
+async function showMembers(id, route=current) {
+    const rows=await listMembers(id);
+    if(current===route) modal('Соавторы', memberPanel(id,rows), '');
+}
+async function refreshArticleAfterCollab(id, route) {
+    const post=await apiGetPost(id);
+    rememberPost(post);
+    if(current===route && route.page==='article') refresh();
+}
 async function handleAction(el, e) {
     const act = el.dataset.act, id = el.dataset.id, value = el.dataset.value;
     if (act?.startsWith('admin-')) return adminAction(el, () => { if(current.page==='moderation') refresh(); }, toast, hydrate);
     switch (act) {
+        case 'collab-manage':
+        case 'collab-remove':
+        case 'collab-decision': {
+            const route=current;
+            if(el.disabled) break;
+            el.disabled=true;
+            try {
+                if(act==='collab-manage') await showMembers(id, route);
+                else if(act==='collab-remove') { await removeMember(id,value); await refreshArticleAfterCollab(id,route); await showMembers(id,route); }
+                else { await decideInvitation(id,value); if(current===route) { await refreshInvitations(route); await refreshArticleAfterCollab(id,route).catch(()=>{}); toast('Соавторство обновлено'); } }
+            } catch(error) { if(current===route) toast(error.message); }
+            finally { el.disabled=false; }
+            break;
+        }
+        case 'collab-edit': {
+            const p=postById(id);
+            if(p) modal('Редактировать текст', `<form data-form="collab-edit" data-id="${Number(id)}" data-revision="${Number(p.editRevision)}"><label>Текст Markdown<textarea name="content" rows="15" required>${esc(p.content)}</textarea></label><p class="muted">Изменения сразу появятся в опубликованной статье.</p><button class="primary">Сохранить</button></form>`, '');
+            break;
+        }
         case 'menu':
             setMenu(!menuOpen);
             break;
@@ -462,6 +501,24 @@ async function onSubmit(e) {
     const data = Object.fromEntries(new FormData(form));
     if(form.dataset.form.startsWith('admin-')) return adminSubmit(form.dataset.form,data,() => { if(current.page==='moderation') refresh(); },toast,hydrate);
     switch (form.dataset.form) {
+        case 'collab-invite':
+        case 'collab-edit': {
+            const route=current, uid=session().user?.id, submit=form.querySelector('button.primary');
+            if(submit.disabled) return;
+            submit.disabled=true;
+            try {
+                if(form.dataset.form==='collab-invite') {
+                    await inviteAuthor(form.dataset.id,String(data.username).trim());
+                    if(current===route && uid===session().user?.id && form.isConnected) await showMembers(form.dataset.id,route);
+                } else {
+                    const post=await updatePost(form.dataset.id,{content_md:String(data.content), edit_revision:Number(form.dataset.revision)});
+                    rememberPost(post);
+                    if(current===route && uid===session().user?.id && form.isConnected) { closeModal(); refresh(); toast('Текст обновлён'); }
+                }
+            } catch(error) { if(current===route) toast(error.message); }
+            finally { submit.disabled=false; }
+            break;
+        }
         case 'comment': {
             if (!session().signedIn) {
                 navigateTo('/login');
