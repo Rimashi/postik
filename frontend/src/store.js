@@ -3,6 +3,7 @@ import { listTopics, listTags } from './api/taxonomy.js';
 import { getSession } from './api/auth.js';
 import { request } from './api/client.js';
 import { getProfile } from './api/users.js';
+import { listComments, createComment } from './api/comments.js';
 const KEY = 'postik-demo-v1';
 // JWT живёт только в HttpOnly-cookie: браузерная сессия не хранится в localStorage.
 const defaults = () => ({ customPosts: [], customComments: [], saved: [], votes: {}, commentVotes: {}, following: [], interests: [], localDrafts: [], offlineCollections: [], myProfile: { displayName: '', bio: '' }, theme: 'dark', blockedTags: [] });
@@ -53,7 +54,40 @@ export const update = (fn) => { fn(data); return save(); };
 export const updateSession = (value) => { auth = { ...auth, ...value }; };
 export const posts = () => [...remotePosts];
 export const postById = (id) => posts().find(p => String(p.id) === String(id));
-export const comments = (postId) => data.customComments.filter(c => String(c.post) === String(postId));
+// Legacy local comments are deliberately not imported or attributed to a server user.
+const remoteComments = new Map();
+const commentStatuses = new Map();
+export const comments = postId => remoteComments.get(String(postId)) || [];
+export const commentsStatus = postId => commentStatuses.get(String(postId)) || 'loading';
+export const commentCount = postId => commentsStatus(postId) === 'ready'
+    ? comments(postId).length : Number(postById(postId)?.commentsCount || 0);
+const mapComment = c => ({ id:c.id, post:c.post_id, parent:c.parent_id, author:c.author_username,
+    text:c.text, age:new Date(c.created_at).toLocaleString('ru-RU'), score:0 });
+function updateCommentCount(postId, count) {
+    for (const p of [...remotePosts, ...popular, ...Array.from(profiles.values()).flatMap(x=>x.posts || [])])
+        if (String(p.id) === String(postId)) p.commentsCount = count;
+}
+export async function loadComments(postId) {
+    const key = String(postId);
+    commentStatuses.set(key, 'loading');
+    try {
+        const rows = (await listComments(postId)).map(mapComment);
+        remoteComments.set(key, rows);
+        updateCommentCount(postId, rows.length);
+        commentStatuses.set(key, 'ready');
+    } catch (error) {
+        commentStatuses.set(key, 'error');
+        throw error;
+    }
+}
+export async function submitComment(postId, text, parentId = null) {
+    const key = String(postId);
+    const saved = mapComment(await createComment(postId, {text, parent_id:parentId}));
+    const rows = comments(postId).filter(c => c.id !== saved.id);
+    remoteComments.set(key, [...rows, saved]);
+    if (commentsStatus(postId) === 'ready') updateCommentCount(postId, rows.length + 1);
+    return saved;
+}
 export const topics = () => remoteTopics.map(t => t.name);
 export const authorName = () => auth.user?.username || auth.name || '';
 export const topicId = name => remoteTopics.find(t => t.name === name)?.id;
@@ -88,7 +122,7 @@ export function mapServerPost(p) {
         isServer: true, createdAt: new Date(p.published_at).getTime(),
         minutes: Math.max(1, Math.ceil(p.content_md.split(/\s+/).length / 180)),
         time: new Date(p.published_at).toLocaleDateString('ru-RU'),
-        views: p.views_count, score: 0,
+        views: p.views_count, commentsCount: p.comments_count || 0, score: 0,
     };
 }
 export function rememberPost(p) {

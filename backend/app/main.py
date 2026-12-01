@@ -30,6 +30,7 @@ from .auth import (
 from .database import engine, get_db
 from .media import router as media_router
 from .admin import router as admin_router
+from .comments import router as comments_router
 from .schemas import (
     PostCreate,
     PostRead,
@@ -55,6 +56,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Постик API", version="0.2.0", lifespan=lifespan)
 app.include_router(media_router)
 app.include_router(admin_router)
+app.include_router(comments_router)
 
 
 def post_output(post: models.Post) -> PostRead:
@@ -76,6 +78,7 @@ def post_output(post: models.Post) -> PostRead:
             "topic_names": [t.name for t in post.topics],
             "tag_names": [t.name for t in post.tags if not t.is_blocked],
             "views_count": post.views_count,
+            "comments_count": post.comments_count,
         }
     )
 
