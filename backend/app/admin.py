@@ -140,6 +140,8 @@ def post_output(post, username):
         "title": post.title,
         "author": username,
         "is_hidden": post.is_hidden,
+        "status": post.status,
+        "moderation_reason": post.moderation_reason,
         "views_count": post.views_count,
     }
 
@@ -154,10 +156,14 @@ def taxonomy(kind):
 def overview(_=Depends(admin_read), db: Session = Depends(get_db)):
     return {
         "users": db.scalar(select(func.count(m.User.id))),
-        "posts": db.scalar(select(func.count(m.Post.id))),
+        "posts": db.scalar(select(func.count(m.Post.id)).where(m.Post.status != "draft")),
         "topics": db.scalar(select(func.count(m.Topic.id))),
         "tags": db.scalar(select(func.count(m.Tag.id))),
-        "hidden_posts": db.scalar(select(func.count(m.Post.id)).where(m.Post.is_hidden.is_(True))),
+        "hidden_posts": db.scalar(
+            select(func.count(m.Post.id)).where(
+                m.Post.status.in_(["blocked", "review", "revision"])
+            )
+        ),
         "audit": db.scalar(select(func.count(m.AdminAudit.id))),
     }
 
@@ -294,7 +300,7 @@ def users(
     offset: int = Query(0, ge=0),
 ):
     return [
-        user_output(u)
+        {**user_output(u), "warnings_count": warning_count(db, u.id)}
         for u in db.scalars(
             select(m.User)
             .where(m.User.username.icontains(q, autoescape=True))
@@ -316,6 +322,8 @@ def patch_user(
     if data.role is not None:
         target.role = data.role
     if data.is_active is not None:
+        if data.is_active and warning_count(db, target.id) >= 5:
+            raise HTTPException(409, "Сначала отмените лишние предупреждения")
         target.is_active = data.is_active
     after = {"role": target.role, "is_active": target.is_active}
     if before != after:
@@ -347,7 +355,7 @@ def posts(
     rows = db.execute(
         select(m.Post, m.User.username)
         .join(m.User, m.User.id == m.Post.author_id)
-        .where(m.Post.title.icontains(q, autoescape=True))
+        .where(m.Post.status != "draft", m.Post.title.icontains(q, autoescape=True))
         .order_by(m.Post.id.desc())
         .offset(offset)
         .limit(50)
@@ -358,12 +366,20 @@ def posts(
 @router.get("/posts/{item_id}")
 def inspect_post(item_id: int, _=Depends(admin_read), db: Session = Depends(get_db)):
     post = find(db, m.Post, item_id)
+    if post.status == "draft":
+        raise HTTPException(404, "Материал не найден")
     return {
         **post_output(post, post.author.username),
         "summary": post.summary,
         "content_md": post.content_md,
         "topics": [t.name for t in post.topics],
         "tags": [t.name for t in post.tags],
+        "participants": [{"id": post.author.id, "username": post.author.username}]
+        + [
+            {"id": c.user_id, "username": c.user.username}
+            for c in post.coauthors
+            if c.status == "accepted"
+        ],
     }
 
 
@@ -371,9 +387,16 @@ def inspect_post(item_id: int, _=Depends(admin_read), db: Session = Depends(get_
 def patch_post(
     item_id: int, data: PostPatch, user=Depends(admin_write), db: Session = Depends(get_db)
 ):
-    post = find(db, m.Post, item_id)
+    post = moderation_post(db, item_id)
+    if post.status not in ("published", "blocked"):
+        raise HTTPException(409, "Используйте действия модерации")
     if post.is_hidden != data.is_hidden:
         post.is_hidden = data.is_hidden
+        post.status = "blocked" if data.is_hidden else "published"
+        if not data.is_hidden and post.published_at is None:
+            post.published_at = datetime.now(timezone.utc)
+        post.moderation_reason = data.reason if data.is_hidden else None
+        post.edit_revision += 1
         audit(
             db,
             user,
@@ -403,3 +426,145 @@ def audit_log(_=Depends(admin_read), db: Session = Depends(get_db), offset: int 
             select(m.AdminAudit).order_by(m.AdminAudit.id.desc()).offset(offset).limit(50)
         )
     ]
+
+
+class ModerationAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    action: Literal["revision", "blocked", "approve"]
+    reason: str = Field(min_length=1, max_length=300)
+    warn_user_ids: list[int] = Field(default_factory=list, max_length=6)
+
+
+def moderation_post(db, item_id):
+    post = db.scalar(select(m.Post).where(m.Post.id == item_id).with_for_update())
+    if post is None or post.status == "draft":
+        raise HTTPException(404, "Материал не найден")
+    return post
+
+
+def warning_count(db, user_id):
+    return db.scalar(
+        select(func.count(m.UserWarning.id)).where(
+            m.UserWarning.user_id == user_id, m.UserWarning.revoked_at.is_(None)
+        )
+    )
+
+
+def warning_output(w):
+    return {
+        "id": w.id,
+        "post_id": w.post_id,
+        "user_id": w.user_id,
+        "moderator_id": w.moderator_id,
+        "reason": w.reason,
+        "created_at": w.created_at,
+        "revoked_at": w.revoked_at,
+    }
+
+
+@router.post("/posts/{item_id}/moderate")
+def moderate(
+    item_id: int, data: ModerationAction, user=Depends(admin_write), db: Session = Depends(get_db)
+):
+    post = moderation_post(db, item_id)
+    transitions = {
+        "published": {"revision", "blocked"},
+        "review": {"revision", "blocked", "approve"},
+        "blocked": {"revision", "approve"},
+        "revision": {"blocked"},
+    }
+    if data.action not in transitions.get(post.status, set()):
+        raise HTTPException(409, "Недопустимый переход статуса")
+    if data.warn_user_ids and data.action != "blocked":
+        raise HTTPException(422, "Предупреждения выдаются только при блокировке материала")
+    if len(set(data.warn_user_ids)) != len(data.warn_user_ids):
+        raise HTTPException(422, "Пользователи повторяются")
+    eligible = {post.author_id, *(c.user_id for c in post.coauthors if c.status == "accepted")}
+    if not set(data.warn_user_ids) <= eligible or user.id in data.warn_user_ids:
+        raise HTTPException(422, "Выберите ответственных авторов, кроме себя")
+    previous = post.status
+    post.status = "published" if data.action == "approve" else data.action
+    post.is_hidden = post.status != "published"
+    post.moderation_reason = data.reason if post.is_hidden else None
+    if not post.is_hidden and post.published_at is None:
+        post.published_at = datetime.now(timezone.utc)
+    post.edit_revision += 1
+    audit(
+        db,
+        user,
+        "moderate",
+        "posts",
+        post.id,
+        {"before": previous, "after": post.status, "reason": data.reason},
+    )
+    for uid in sorted(data.warn_user_ids):
+        target = db.scalar(select(m.User).where(m.User.id == uid).with_for_update())
+        # Protect the administrators; manual role changes remain available.
+        if target is None or target.role == "admin":
+            raise HTTPException(422, "Предупреждения администраторам недоступны")
+        # Repeated moderation of the same incident cannot inflate the warning counter.
+        existing = db.scalar(
+            select(m.UserWarning.id).where(
+                m.UserWarning.user_id == uid,
+                m.UserWarning.post_id == post.id,
+                m.UserWarning.revoked_at.is_(None),
+            )
+        )
+        if existing:
+            continue
+        warning = m.UserWarning(
+            user_id=uid, post_id=post.id, moderator_id=user.id, reason=data.reason
+        )
+        db.add(warning)
+        db.flush()
+        audit(
+            db,
+            user,
+            "warn",
+            "users",
+            uid,
+            {"post_id": post.id, "warning_id": warning.id, "reason": data.reason},
+        )
+        if warning_count(db, uid) >= 5 and target.is_active:
+            target.is_active = False
+            db.execute(
+                update(m.AuthSession)
+                .where(m.AuthSession.user_id == uid, m.AuthSession.revoked_at.is_(None))
+                .values(revoked_at=datetime.now(timezone.utc))
+            )
+            audit(db, user, "auto_ban", "users", uid, {"warnings": warning_count(db, uid)})
+    commit(db)
+    return post_output(post, post.author.username)
+
+
+@router.get("/users/{item_id}/warnings")
+def warnings(item_id: int, _=Depends(admin_read), db: Session = Depends(get_db)):
+    find(db, m.User, item_id)
+    return [
+        warning_output(w)
+        for w in db.scalars(
+            select(m.UserWarning)
+            .where(m.UserWarning.user_id == item_id)
+            .order_by(m.UserWarning.id.desc())
+            .limit(100)
+        )
+    ]
+
+
+@router.post("/warnings/{warning_id}/revoke")
+def revoke_warning(
+    warning_id: int, data: Name, user=Depends(admin_write), db: Session = Depends(get_db)
+):
+    warning = find(db, m.UserWarning, warning_id)
+    if warning.revoked_at is None:
+        warning.revoked_at = datetime.now(timezone.utc)
+        audit(
+            db,
+            user,
+            "revoke_warning",
+            "users",
+            warning.user_id,
+            {"warning_id": warning.id, "reason": data.name},
+        )
+    commit(db)
+    return warning_output(warning)

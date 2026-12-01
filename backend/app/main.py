@@ -33,6 +33,7 @@ from .admin import router as admin_router
 from .comments import router as comments_router
 from .social import router as social_router
 from .coauthors import router as coauthors_router, invite_users
+from .workflow import router as workflow_router
 from .schemas import (
     PostCreate,
     PostRead,
@@ -61,6 +62,7 @@ app.include_router(admin_router)
 app.include_router(comments_router)
 app.include_router(social_router)
 app.include_router(coauthors_router)
+app.include_router(workflow_router)
 
 
 def post_output(post: models.Post) -> PostRead:
@@ -71,11 +73,19 @@ def post_output(post: models.Post) -> PostRead:
             "author_id": post.author_id,
             "author_username": post.author.username,
             "coauthors": [
-                {"id": c.user_id, "username": c.user.username}
+                {
+                    "id": c.user_id,
+                    "username": c.user.username,
+                    "bio": c.user.bio,
+                    "city": c.user.city,
+                    "other_site": c.user.other_site,
+                    "is_active": c.user.is_active,
+                }
                 for c in post.coauthors
                 if c.status == "accepted"
             ],
             "edit_revision": post.edit_revision,
+            "author_is_active": post.author.is_active,
             "author_bio": post.author.bio,
             "author_city": post.author.city,
             "author_other_site": post.author.other_site,
@@ -486,6 +496,8 @@ def patch_post(
             raise HTTPException(403, "Соавтор может изменять только текст")
         if revision is None:
             raise HTTPException(422, "Необходима версия текста")
+    if post.coauthors and revision is None:
+        raise HTTPException(422, "Необходима версия текста")
     if revision is not None and revision != post.edit_revision:
         raise HTTPException(409, "Текст изменился. Откройте свежую версию перед сохранением")
     if changes:

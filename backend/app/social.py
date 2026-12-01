@@ -104,6 +104,42 @@ def follow(
     )
 
 
+@router.put("/posts/{post_id}/follows")
+def follow_post_authors(
+    post_id: int,
+    user: models.User = Depends(require_write),
+    db: Session = Depends(get_db),
+):
+    """Subscribe to all active, confirmed authors; never remove existing subscriptions."""
+    lock_user(db, user)
+    visible_post(db, post_id, lock=True)
+    author_ids = (
+        select(models.Post.author_id.label("author_id"))
+        .where(models.Post.id == post_id)
+        .union(
+            select(models.PostCoauthor.user_id).where(
+                models.PostCoauthor.post_id == post_id,
+                models.PostCoauthor.status == "accepted",
+            )
+        )
+    )
+    targets = set(
+        db.scalars(
+            select(models.User.id).where(
+                models.User.id.in_(author_ids),
+                models.User.id != user.id,
+                models.User.is_active.is_(True),
+            )
+        )
+    )
+    table = models.user_follows
+    following = set(db.scalars(select(table.c.author_id).where(table.c.user_id == user.id)))
+    for author_id in sorted(targets - following):
+        db.execute(insert(table).values(user_id=user.id, author_id=author_id))
+    db.commit()
+    return {"following": sorted(following | targets), "author_ids": sorted(targets)}
+
+
 @router.put("/bookmarks/{post_id}")
 def bookmark(
     post_id: int,

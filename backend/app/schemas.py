@@ -78,6 +78,10 @@ class PostUpdate(BaseModel):
 class CoauthorRead(BaseModel):
     id: int
     username: str
+    bio: str | None = None
+    city: str | None = None
+    other_site: str | None = None
+    is_active: bool = True
 
 
 class PostRead(BaseModel):
@@ -91,12 +95,13 @@ class PostRead(BaseModel):
     format: Literal["article", "post", "blog"]
     cover_url: str | None
     created_at: datetime
-    published_at: datetime
+    published_at: datetime | None
     views_count: int = 0
     comments_count: int = 0
     author_username: str
     coauthors: list[CoauthorRead] = Field(default_factory=list)
     edit_revision: int = 1
+    author_is_active: bool = True
     author_bio: str | None = None
     author_city: str | None = None
     author_other_site: str | None = None

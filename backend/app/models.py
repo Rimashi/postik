@@ -3,6 +3,8 @@
 from datetime import datetime
 from sqlalchemy import (
     BigInteger,
+    JSON,
+    UniqueConstraint,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -59,6 +61,14 @@ class Post(Base):
     __tablename__ = "posts"
     __table_args__ = (
         CheckConstraint("format IN ('article','post','blog')", name="ck_posts_format"),
+        UniqueConstraint("client_draft_id", name="uq_posts_client_draft_id"),
+        CheckConstraint(
+            "status IN ('draft','published','revision','review','blocked')", name="ck_posts_status"
+        ),
+        CheckConstraint(
+            "(status = 'published' AND NOT is_hidden AND published_at IS NOT NULL) OR (status <> 'published' AND is_hidden)",
+            name="ck_posts_visibility",
+        ),
     )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     author_id: Mapped[int] = mapped_column(
@@ -80,9 +90,14 @@ class Post(Base):
     )
     is_hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     views_count: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
-    published_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, server_default=func.now(), index=True
     )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="published")
+    moderation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    draft_tags: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    client_draft_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
     edit_revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="1")
     coauthors: Mapped[list["PostCoauthor"]] = relationship(
         passive_deletes=True, order_by="PostCoauthor.user_id"
@@ -269,3 +284,14 @@ class PostCoauthor(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     user: Mapped[User] = relationship()
+
+
+class UserWarning(Base):
+    __tablename__ = "user_warnings"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    post_id: Mapped[int] = mapped_column(ForeignKey("posts.id", ondelete="RESTRICT"))
+    moderator_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

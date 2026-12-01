@@ -24,11 +24,14 @@ class Decision(BaseModel):
     action: Literal["accept", "decline"]
 
 
-def locked_post(db: Session, post_id: int):
+def locked_post(db: Session, post_id: int, *, allow_leave=False):
+    permitted = (
+        (models.Post.status == "published") & models.Post.is_hidden.is_(False)
+    ) | models.Post.status.in_(["draft", "revision"])
+    if allow_leave:
+        permitted = permitted | models.Post.status.in_(["review", "blocked"])
     post = db.scalar(
-        select(models.Post)
-        .where(models.Post.id == post_id, models.Post.is_hidden.is_(False))
-        .with_for_update()
+        select(models.Post).where(models.Post.id == post_id, permitted).with_for_update()
     )
     if post is None:
         raise HTTPException(404, "Публикация не найдена")
@@ -64,22 +67,40 @@ def invite_users(db: Session, post: models.Post, names: list[str]):
 @router.get("/me")
 def my_invitations(user: models.User = Depends(require_user), db: Session = Depends(get_db)):
     rows = db.execute(
-        select(models.PostCoauthor, models.Post.title, models.User.username)
+        select(models.PostCoauthor, models.Post.title, models.User.username, models.Post.status)
         .join(models.Post, models.Post.id == models.PostCoauthor.post_id)
         .join(models.User, models.User.id == models.Post.author_id)
-        .where(models.PostCoauthor.user_id == user.id, models.Post.is_hidden.is_(False))
+        .where(
+            models.PostCoauthor.user_id == user.id,
+            ((models.Post.status == "published") & models.Post.is_hidden.is_(False))
+            | models.Post.status.in_(["draft", "revision"])
+            | (
+                models.Post.status.in_(["review", "blocked"])
+                & (models.PostCoauthor.status == "accepted")
+            ),
+        )
         .order_by(models.PostCoauthor.created_at.desc())
     ).all()
     return [
-        {"post_id": row.post_id, "title": title, "owner": owner, "status": row.status}
-        for row, title, owner in rows
+        {
+            "post_id": row.post_id,
+            "title": title,
+            "owner": owner,
+            "status": row.status,
+            "post_status": post_status,
+        }
+        for row, title, owner, post_status in rows
     ]
 
 
 @router.get("/posts/{post_id}")
 def members(post_id: int, user: models.User = Depends(require_user), db: Session = Depends(get_db)):
     post = db.get(models.Post, post_id)
-    if post is None or post.is_hidden:
+    if (
+        post is None
+        or post.status not in ("draft", "revision", "published")
+        or (post.status == "published" and post.is_hidden)
+    ):
         raise HTTPException(404, "Публикация не найдена")
     if post.author_id != user.id:
         raise HTTPException(403, "Только основной автор управляет приглашениями")
@@ -114,7 +135,7 @@ def decide(
     user: models.User = Depends(require_write),
     db: Session = Depends(get_db),
 ):
-    locked_post(db, post_id)
+    locked_post(db, post_id, allow_leave=data.action == "decline")
     row = db.get(models.PostCoauthor, (post_id, user.id))
     if not row:
         raise HTTPException(404, "Приглашение не найдено")

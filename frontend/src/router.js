@@ -23,6 +23,9 @@ export function resolve(pathname) {
   const known = Object.entries(routes).find(([, url]) => url === path);
   if (known) return { page: known[0] };
 
+  const work = path.match(/^\/editor\/(\d+)$/);
+  if (work) return { page: 'editor', id: work[1] };
+
   const article = path.match(/^\/posts\/(\d+)$/);
   if (article) return { page: 'article', id: article[1] };
 
@@ -33,10 +36,17 @@ export function resolve(pathname) {
 }
 
 let routeChanged = () => {};
+let lastPath = "";
+export function replaceEditorPath(id) {
+  if (typeof location === "undefined" || location.pathname !== "/editor") return;
+  const path = `/editor/${Number(id)}`;
+  history.replaceState(null, "", path);
+  lastPath = location.pathname;
+}
 
 export function startRouter(callback) {
   routeChanged = callback;
-  let lastPath = location.pathname;
+  lastPath = location.pathname;
   window.addEventListener('popstate', () => {
     if (location.pathname === lastPath) return; // native fragment navigation: keep DOM and scroll
     lastPath = location.pathname;

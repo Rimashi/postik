@@ -317,3 +317,16 @@
 .article-top {flex-wrap:wrap}
 .article-top .author-group {flex:1 1 200px}
 .article-top .author-group .author-date {white-space:normal}
+
+/* Collective follow stays in the Postik design system. */
+.reader-side .aside-panel .follow-authors {
+  width:100%; margin-top:12px; border:1px solid var(--accent); border-radius:4px;
+  color:var(--accent); background:transparent; white-space:normal;
+}
+.reader-side .aside-panel .follow-authors:is(:active,.is-following) {
+  background:var(--accent); color:#111; opacity:1;
+}
+/* The original light accent is dark; use a lighter accent tint for readable black text. */
+:root:not(.dark) .reader-side .aside-panel .follow-authors:is(:active,.is-following) {
+  background:var(--accentlight); background:color-mix(in srgb,var(--accent) 70%,white); border-color:var(--accent); color:#111;
+}
