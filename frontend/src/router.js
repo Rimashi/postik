@@ -35,7 +35,14 @@ let routeChanged = () => {};
 
 export function startRouter(callback) {
   routeChanged = callback;
-  window.addEventListener('popstate', () => routeChanged(resolve(location.pathname)));
+  let lastPath = location.pathname;
+  window.addEventListener('popstate', () => {
+    if (location.pathname === lastPath) return; // native fragment navigation: keep DOM and scroll
+    lastPath = location.pathname;
+    routeChanged(resolve(location.pathname));
+  });
+  const callbackForNavigation = routeChanged;
+  routeChanged = route => { lastPath = location.pathname; callbackForNavigation(route); };
 
   // Переход со старых ссылок вида #post/42 и #profile/maxim.
   const legacy = location.hash.slice(1);
@@ -55,5 +62,5 @@ export function navigate(path, { replace = false } = {}) {
   else history.pushState(null, '', path);
 
   routeChanged(resolve(location.pathname));
-  window.scrollTo(0, 0);
+  if (!location.hash) window.scrollTo({top:0,left:0,behavior:'instant'});
 }

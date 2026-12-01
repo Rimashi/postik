@@ -302,3 +302,5 @@
 .reader-side .aside-panel {
   margin-bottom:20px
 }
+
+.article-prose :is(h1,h2,h3,h4)[id], .comments-section[id], .comment[id] { scroll-margin-top: 85px; }

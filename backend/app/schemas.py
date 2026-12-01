@@ -32,6 +32,8 @@ class UserRead(BaseModel):
     username: str
     bio: str | None
     avatar_url: str | None
+    city: str | None
+    other_site: str | None
     role: Literal["user", "admin"]
     created_at: datetime
 
@@ -40,7 +42,7 @@ class UserUpdate(BaseModel):
     username: Username | None = None
     bio: str | None = Field(default=None, max_length=2048)
     city: str | None = Field(default=None, max_length=100)
-    other_site: str | None = None
+    other_site: str | None = Field(default=None, max_length=2048)
     # email меняют через отдельное подтверждение — не в обычном редактировании профиля.
 
 
@@ -86,6 +88,10 @@ class PostRead(BaseModel):
     views_count: int = 0
     comments_count: int = 0
     author_username: str
+    author_bio: str | None = None
+    author_city: str | None = None
+    author_other_site: str | None = None
+    score: int = 0
     topic_ids: list[int]
     topic_names: list[str] = Field(default_factory=list)
     tag_names: list[str]

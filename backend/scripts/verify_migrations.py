@@ -147,6 +147,62 @@ with TestClient(load_isolated_test_app(), base_url="http://testserver") as clien
     assert reply.status_code == 201, reply.text
     assert len(client.get(comments_url).json()) == 2
     assert client.get(f"/api/v1/posts/{post_id}").json()["comments_count"] == 2
+    # Real PostgreSQL checks for the additive social migration and independent sessions.
+    assert client.put(
+        f"/api/v1/social/posts/{post_id}/vote", json={"value": 1}, headers=headers
+    ).json() == {"value": 1, "score": 1}
+    assert (
+        client.put(
+            f"/api/v1/social/posts/{post_id}/vote", json={"value": 1}, headers=headers
+        ).json()["score"]
+        == 1
+    )
+    assert (
+        client.put(
+            f"/api/v1/social/comments/{comment.json()['id']}/vote",
+            json={"value": -1},
+            headers=headers,
+        ).json()["score"]
+        == -1
+    )
+    assert (
+        client.put(
+            f"/api/v1/social/bookmarks/{post_id}", json={"enabled": True}, headers=headers
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            "/api/v1/social/interests/1", json={"enabled": True}, headers=headers
+        ).status_code
+        == 200
+    )
+    author_id = registered.json()["id"]
+    with TestClient(load_isolated_test_app(), base_url="http://testserver") as reader:
+        assert (
+            reader.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "pg_reader",
+                    "email": "pg_reader@example.com",
+                    "password": "secure_password_123",
+                },
+            ).status_code
+            == 201
+        )
+        reader_headers = {"X-CSRF-Token": reader.cookies.get("postik_csrf")}
+        assert (
+            reader.put(
+                f"/api/v1/social/follows/{author_id}",
+                json={"enabled": True},
+                headers=reader_headers,
+            ).status_code
+            == 200
+        )
+        assert reader.get("/api/v1/posts?collection=following").json()[0]["id"] == post_id
+        assert reader.get(f"/api/v1/posts/{post_id}").json()["score"] == 1
+        assert reader.get(comments_url).json()[0]["score"] == -1
+        assert reader.get("/api/v1/social/me").json()["saved"] == []
     hidden = client.patch(
         f"/api/v1/admin/posts/{post_id}",
         json={"is_hidden": True, "reason": "Integration test"},

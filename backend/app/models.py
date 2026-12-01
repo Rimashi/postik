@@ -166,3 +166,84 @@ Post.comments_count = column_property(
     .correlate_except(Comment)
     .scalar_subquery()
 )
+
+
+# Private user preferences and public reactions are keyed by stable server IDs.
+user_follows = Table(
+    "user_follows",
+    Base.metadata,
+    Column("user_id", BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "author_id",
+        BigInteger,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+    CheckConstraint("user_id <> author_id", name="ck_user_follows_not_self"),
+)
+post_votes = Table(
+    "post_votes",
+    Base.metadata,
+    Column("user_id", BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "post_id",
+        BigInteger,
+        ForeignKey("posts.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+    Column("value", BigInteger, nullable=False),
+    CheckConstraint("value IN (-1, 1)", name="ck_post_votes_value"),
+)
+comment_votes = Table(
+    "comment_votes",
+    Base.metadata,
+    Column("user_id", BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "comment_id",
+        BigInteger,
+        ForeignKey("comments.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+    Column("value", BigInteger, nullable=False),
+    CheckConstraint("value IN (-1, 1)", name="ck_comment_votes_value"),
+)
+post_bookmarks = Table(
+    "post_bookmarks",
+    Base.metadata,
+    Column("user_id", BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "post_id",
+        BigInteger,
+        ForeignKey("posts.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+)
+user_interests = Table(
+    "user_interests",
+    Base.metadata,
+    Column("user_id", BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "topic_id",
+        BigInteger,
+        ForeignKey("topics.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+)
+
+Post.score = column_property(
+    select(func.coalesce(func.sum(post_votes.c.value), 0))
+    .where(post_votes.c.post_id == Post.id)
+    .correlate_except(post_votes)
+    .scalar_subquery()
+)
+Comment.score = column_property(
+    select(func.coalesce(func.sum(comment_votes.c.value), 0))
+    .where(comment_votes.c.comment_id == Comment.id)
+    .correlate_except(comment_votes)
+    .scalar_subquery()
+)
