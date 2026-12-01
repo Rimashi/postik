@@ -409,3 +409,62 @@
     font-size:9px
   }
 }
+
+/* The mobile menu overlays the existing page instead of rebuilding it. */
+.mobile-menu-scrim,
+.mobile-dropdown[hidden] {
+  display:none !important;
+}
+@media (max-width:800px) {
+  :root { --mobile-header-height:64px; }
+  .burger { display:inline-grid; }
+  .mobile-dropdown:not([hidden]) {
+    display:flex;
+    flex-direction:column;
+    position:fixed;
+    z-index:49;
+    top:var(--mobile-header-height);
+    left:0;
+    right:0;
+    max-height:calc(100vh - var(--mobile-header-height));
+    max-height:calc(100dvh - var(--mobile-header-height));
+    overflow-y:auto;
+    overscroll-behavior:contain;
+    touch-action:pan-y;
+    background:var(--header);
+    border-bottom:1px solid var(--border);
+    padding:10px 20px;
+  }
+  .mobile-dropdown a,.mobile-dropdown button {
+    padding:14px 10px;
+    border:0;
+    border-bottom:1px solid var(--border);
+    background:none;
+    text-align:left;
+    font-size:14px;
+    font-weight:700;
+  }
+  .mobile-dropdown button { color:var(--accent); }
+  .mobile-menu-scrim:not([hidden]) {
+    display:block !important;
+    position:fixed;
+    inset:var(--mobile-header-height) 0 0;
+    background:#0008;
+    z-index:48;
+    touch-action:none;
+  }
+  html.mobile-menu-open { overflow:hidden; scroll-behavior:auto; }
+  html.mobile-menu-open body {
+    position:fixed;
+    top:var(--menu-scroll, 0px);
+    left:0;
+    right:0;
+    overflow:hidden;
+  }
+  html.mobile-menu-open #app { padding-top:var(--mobile-header-height); }
+  html.mobile-menu-open .site-header { position:fixed; top:0; left:0; right:0; }
+  html.mobile-menu-open .back-top { visibility:hidden; }
+}
+@media (max-width:680px) {
+  :root { --mobile-header-height:56px; }
+}

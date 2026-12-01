@@ -138,6 +138,15 @@ with TestClient(load_isolated_test_app(), base_url="http://testserver") as clien
     assert topic.status_code == 201, topic.text
     assert client.get("/api/v1/admin/taxonomy/topics").status_code == 200
     post_id = created.json()["id"]
+    comments_url = f"/api/v1/posts/{post_id}/comments"
+    comment = client.post(comments_url, json={"text": "PG comment"}, headers=headers)
+    assert comment.status_code == 201, comment.text
+    reply = client.post(
+        comments_url, json={"text": "PG reply", "parent_id": comment.json()["id"]}, headers=headers
+    )
+    assert reply.status_code == 201, reply.text
+    assert len(client.get(comments_url).json()) == 2
+    assert client.get(f"/api/v1/posts/{post_id}").json()["comments_count"] == 2
     hidden = client.patch(
         f"/api/v1/admin/posts/{post_id}",
         json={"is_hidden": True, "reason": "Integration test"},
@@ -145,6 +154,7 @@ with TestClient(load_isolated_test_app(), base_url="http://testserver") as clien
     )
     assert hidden.status_code == 200, hidden.text
     assert client.get(f"/api/v1/posts/{post_id}").status_code == 404
+    assert client.get(comments_url).status_code == 404
     assert client.get("/api/v1/admin/audit").json()[0]["action"] == "hide"
     assert client.get("/api/v1/posts/count").json()["count"] == 1
 print("OK: HTTP auth + PostgreSQL ORM + article + view counter")

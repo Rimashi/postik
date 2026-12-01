@@ -84,6 +84,7 @@ class PostRead(BaseModel):
     created_at: datetime
     published_at: datetime
     views_count: int = 0
+    comments_count: int = 0
     author_username: str
     topic_ids: list[int]
     topic_names: list[str] = Field(default_factory=list)
