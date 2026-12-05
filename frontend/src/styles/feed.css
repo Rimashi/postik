@@ -114,3 +114,8 @@ textarea.autoheight {
 .empty a {
   color:var(--accent)
 }
+
+/* Allow the four sort options to wrap on narrow screens. */
+.feed-filters .tabs {
+  flex-wrap:wrap
+}

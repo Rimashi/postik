@@ -332,7 +332,7 @@ def list_posts(
     limit: int = 20,
     offset: int = 0,
     author: str | None = None,
-    sort: Literal["new", "popular"] = "new",
+    sort: Literal["new", "popular", "rating"] = "new",
     db: Session = Depends(get_db),
 ):
     if not 1 <= limit <= 100 or offset < 0:
@@ -387,6 +387,8 @@ def list_posts(
     order = [models.Post.published_at.desc(), models.Post.id.desc()]
     if sort == "popular":
         order.insert(0, models.Post.views_count.desc())
+    elif sort == "rating":
+        order.insert(0, models.Post.score.desc())
     posts = db.scalars(with_relations(stmt.order_by(*order).limit(limit).offset(offset))).all()
     return [post_output(p) for p in posts]
 
