@@ -12,7 +12,8 @@ RUN npm run build
 
 FROM nginx/nginx-unprivileged:1.30.7-alpine3.24
 USER root
-RUN apk add --no-cache --upgrade "libxml2>=2.13.9-r3"
+RUN apk upgrade --no-cache \
+    && apk add --no-cache --upgrade "libxml2>=2.13.9-r3"
 
 COPY --from=build /build/dist/ /usr/share/nginx/html/
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf

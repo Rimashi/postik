@@ -4,9 +4,9 @@ name: Postik CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, lab/lr8]
   pull_request:
-    branches: [main]
+    branches: [main, lab/lr8]
   workflow_dispatch:
 
 permissions:
@@ -34,6 +34,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: make ci-python
       - run: make quality
+      - run: make monitoring-check
       - name: Check CI policy and mandatory gates
         run: backend/.venv/bin/python scripts/check_ci_policy.py
       - name: Keep SAST report
@@ -197,7 +198,7 @@ jobs:
     name: Publish verified images to GHCR
     needs: [ci-required]
     # PR никогда не получает packages:write и не публикует образы.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab/lr8') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

@@ -41,4 +41,4 @@ HEALTHCHECK --interval=15s --timeout=4s --start-period=25s --retries=5 \
  CMD python -c "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200" || exit 1
 
 # Exec-форма: Uvicorn — PID 1 и получает SIGTERM напрямую.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

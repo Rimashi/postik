@@ -11,3 +11,4 @@ PyJWT==2.15.1
 argon2-cffi==25.1.0
 Unidecode==1.4.0
 Pillow==13.0.0
+prometheus-client==0.25.0

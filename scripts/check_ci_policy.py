@@ -30,7 +30,10 @@ for name in sorted(required | {"ci-required", "publish"}):
 assert set(jobs["ci-required"]["needs"]) == required, "Mandatory gate does not depend on all checks"
 assert jobs["publish"]["needs"] == ["ci-required"], "Publication must depend on full gate"
 assert "github.event_name == 'push'" in WORKFLOW, "Publish must be restricted to push"
-assert "refs/heads/main" in WORKFLOW, "Publish must be restricted to main"
+assert jobs["publish"]["if"] == (
+    "${{ github.event_name == 'push' && "
+    "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab/lr8') }}"
+), "Publish must be restricted to main and the dedicated lab branch"
 assert jobs["publish"]["permissions"]["packages"] == "write", (
     "Only publishing job should request packages:write"
 )

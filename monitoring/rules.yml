@@ -1,0 +1,28 @@
+groups:
+  - name: postik
+    rules:
+      - alert: PostikUnavailable
+        expr: probe_success{job="postik-http"} == 0 or up{job="postik-http"} == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: Postik HTTP health check failed
+          description: Check web, API and PostgreSQL on the lab VM.
+      - alert: PostikDatabaseUnavailable
+        expr: postik_database_up{job="postik"} == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: Postik cannot query its database
+      - alert: PostikMetricsUnavailable
+        expr: up{job="postik"} == 0
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: Postik metrics cannot be scraped
+      - alert: LabDiskAlmostFull
+        expr: 100 * (1 - node_filesystem_avail_bytes{job="node",mountpoint="/"} / node_filesystem_size_bytes{job="node",mountpoint="/"}) > 85
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Lab root filesystem is over 85 percent full
