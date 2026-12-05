@@ -1,9 +1,11 @@
 """Проверка контейнерного стека: сеть, non-root, SIGTERM, health, volume."""
 
 import json
+import math
 import subprocess
 import time
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -55,8 +57,91 @@ def sql(statement):
     ).stdout.strip()
 
 
+def container_identity(service):
+    container_id = cmd("ps", "-q", service, capture=True).stdout.strip()
+    assert container_id, f"No running container: {service}"
+    started_at = subprocess.run(
+        ["docker", "inspect", "-f", "{{.State.StartedAt}}", container_id],
+        check=True,
+        text=True,
+        capture_output=True,
+    ).stdout.strip()
+    return container_id, started_at
+
+
+def metric_snapshot():
+    output = cmd(
+        "exec",
+        "-T",
+        "api",
+        "python",
+        "-c",
+        "from urllib.request import urlopen; "
+        "print(urlopen('http://127.0.0.1:8000/metrics', timeout=10).read().decode())",
+        capture=True,
+    ).stdout
+    names = {"postik_database_up", "postik_published_posts"}
+    return {
+        parts[0]: float(parts[1])
+        for line in output.splitlines()
+        if (parts := line.split()) and parts[0] in names
+    }
+
+
+def check_database_outage():
+    """Regression: DB outage must be observable and recovery must not restart API."""
+    health = "http://127.0.0.1:8088/api/health"
+    before = container_identity("api")
+    baseline = metric_snapshot()
+    assert baseline["postik_database_up"] == 1
+    assert math.isfinite(baseline["postik_published_posts"])
+    marker = "lr8-ci-query-marker"
+    try:
+        cmd("stop", "-t", "20", "db")
+        request = Request(f"{health}?probe={marker}", headers={"X-Request-ID": marker})
+        try:
+            with urlopen(request, timeout=10) as response:
+                raise AssertionError(f"Expected HTTP 503, got {response.status}")
+        except HTTPError as exc:
+            with exc:
+                assert exc.code == 503, f"Unexpected HTTP status: {exc.code}"
+                assert json.load(exc) == {"detail": "Database unavailable"}
+                request_id = exc.headers.get("X-Request-ID")
+                assert request_id and request_id != marker
+        metrics = metric_snapshot()
+        assert metrics["postik_database_up"] == 0
+        assert math.isnan(metrics["postik_published_posts"])
+        # Match the exact failed request; never print raw application logs in CI.
+        logs = cmd("logs", "--no-color", "--no-log-prefix", "api", capture=True).stdout
+        entries = []
+        for line in logs.splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("request_id") == request_id:
+                entries.append(entry)
+        assert len(entries) == 1, "Missing or duplicate structured request log"
+        entry = entries[0]
+        assert entry["event"] == "database_unavailable"
+        assert entry["status"] == 503 and entry["level"] == "ERROR"
+        assert entry["route"] == "/api/health" and entry["result"] == "error"
+        assert entry["duration_ms"] >= 0 and entry["timestamp"]
+        assert marker not in json.dumps(entry), "Untrusted input leaked into request log"
+        print("OK: DB outage -> HTTP 503, JSON log, database_up=0, published_posts=NaN")
+    finally:
+        # Restore even when an assertion fails; do not recreate or restart API.
+        cmd("start", "db")
+    assert json.loads(check_url(health)) == {"status": "ok", "database": "ok"}
+    assert container_identity("api") == before, "API restarted during DB outage"
+    assert metric_snapshot() == baseline, "Metrics did not recover"
+    assert sql("SELECT count(*) FROM topics WHERE slug='container-volume-check'") == "1"
+    print("OK: DB recovery -> HTTP 200, metrics and data preserved, API not restarted")
+
+
 def main():
     config = json.loads(cmd("config", "--format", "json", capture=True).stdout)
+    assert config["name"] == "postik_stack", "Unexpected Compose project"
     services = config["services"]
     for name in ["db", "migrate", "api", "web"]:
         assert name in services, f"No service {name}"
@@ -100,6 +185,8 @@ def main():
     # Перезапуск после остановки; docker compose восстанавливает healthy-сервис.
     cmd("up", "-d", "--wait", "api")
     assert check_url("http://127.0.0.1:8088/api/health")
+    # ЛР8: реальный отказ PostgreSQL, затем восстановление без перезапуска API.
+    check_database_outage()
     # Принудительно пересоздаём СУБД, но volume НЕ удаляем.
     cmd("up", "-d", "--force-recreate", "--no-deps", "--wait", "db")
     assert sql("SELECT count(*) FROM topics WHERE slug='container-volume-check'") == "1"
