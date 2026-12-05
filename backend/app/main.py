@@ -12,7 +12,7 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from sqlalchemy import func, select, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 from unidecode import unidecode
 
@@ -46,6 +46,7 @@ from .schemas import (
     UserUpdate,
 )
 from .settings import validate_runtime_config
+from .observability import RequestTelemetry, router as metrics_router
 
 
 @asynccontextmanager
@@ -57,6 +58,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Постик API", version="0.2.0", lifespan=lifespan)
+app.add_middleware(RequestTelemetry)
+app.include_router(metrics_router)
 app.include_router(media_router)
 app.include_router(admin_router)
 app.include_router(comments_router)
@@ -170,7 +173,10 @@ def version():
 
 @app.get("/api/health")
 def health(db: Session = Depends(get_db)):
-    db.execute(text("SELECT 1"))
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Database unavailable") from None
     return {"status": "ok", "database": "ok"}
 
 

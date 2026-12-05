@@ -45,7 +45,7 @@ dev-down:
 
 run:
 	@echo 'Vite: http://127.0.0.1:5173 ; FastAPI: http://127.0.0.1:8000/docs'
-	@(cd backend && .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1) & api_pid=$$!; \
+	@(cd backend && .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --no-access-log) & api_pid=$$!; \
 	  (cd frontend && npm run dev) & web_pid=$$!; \
 	  trap 'kill $$api_pid $$web_pid 2>/dev/null || true' EXIT INT TERM; wait
 
@@ -176,3 +176,9 @@ image-scan: build
 ci-verify: verify dependency-check secrets-check image-scan
 	@$(PY) scripts/check_ci_policy.py
 	@echo 'ci-verify passed: full local verification and supply-chain gates'
+
+# Validate the versioned LR8 monitoring configuration without starting services.
+.PHONY: monitoring-check
+monitoring-check:
+	GRAFANA_ADMIN_PASSWORD="$$(python3 -c 'import secrets; print(secrets.token_hex(16))')" docker compose -f monitoring/compose.yml config -q
+	docker run --rm --entrypoint /bin/promtool -v "$(CURDIR)/monitoring:/etc/prometheus:ro" prom/prometheus:v3.13.5 check config /etc/prometheus/prometheus.yml
